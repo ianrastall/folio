@@ -28,8 +28,16 @@
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem Text="Exit" Click="OnExit" KeyboardAcceleratorTextOverride="Alt+F4" />
             </MenuBarItem>
+            <MenuBarItem Title="Edit">
+                <MenuFlyoutItem x:Name="CopyItem" Text="Copy" Click="OnCopy" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+C" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem x:Name="FindItem" Text="Find…" Click="OnFind" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+F" />
+                <MenuFlyoutItem x:Name="FindNextItem" Text="Find next" Click="OnFindNext" IsEnabled="False" KeyboardAcceleratorTextOverride="F3" />
+                <MenuFlyoutItem x:Name="FindPreviousItem" Text="Find previous" Click="OnFindPrevious" IsEnabled="False" KeyboardAcceleratorTextOverride="Shift+F3" />
+            </MenuBarItem>
             <MenuBarItem Title="View">
                 <ToggleMenuFlyoutItem x:Name="ContentsPaneItem" Text="Contents" Click="OnToggleContents" KeyboardAcceleratorTextOverride="Ctrl+B" />
+                <ToggleMenuFlyoutItem x:Name="SearchPaneItem" Text="Search" Click="OnToggleSearch" IsEnabled="False" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem x:Name="ZoomInItem" Text="Zoom in" Click="OnZoomIn" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl++" />
                 <MenuFlyoutItem x:Name="ZoomOutItem" Text="Zoom out" Click="OnZoomOut" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+-" />
@@ -63,6 +71,8 @@
                 <ColumnDefinition x:Name="ContentsColumn" Width="320" MinWidth="240" />
                 <ColumnDefinition x:Name="SplitterColumn" Width="Auto" />
                 <ColumnDefinition Width="*" MinWidth="400" />
+                <ColumnDefinition x:Name="SearchSplitterColumn" Width="Auto" />
+                <ColumnDefinition x:Name="SearchColumn" Width="0" />
             </Grid.ColumnDefinitions>
 
             <!-- Contents pane: the book's table of contents -->
@@ -81,6 +91,43 @@
 
             <controls:GridSplitter x:Name="ContentsSplitter" Grid.Column="1" Width="8" ResizeBehavior="BasedOnAlignment" ResizeDirection="Columns"
                                    Background="{ThemeResource JupiterWindowBrush}" AutomationProperties.Name="Resize contents pane" />
+
+            <controls:GridSplitter x:Name="SearchSplitter" Grid.Column="3" Width="8" ResizeBehavior="BasedOnAlignment" ResizeDirection="Columns"
+                                   Background="{ThemeResource JupiterWindowBrush}" AutomationProperties.Name="Resize search pane" Visibility="Collapsed" />
+
+            <!-- Search pane: find text in the open book -->
+            <Grid x:Name="SearchPane" Grid.Column="4" Padding="16" RowSpacing="8" Background="{ThemeResource JupiterSurfaceBrush}"
+                  BorderBrush="{ThemeResource JupiterSeparatorBrush}" BorderThickness="1,0,0,0" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <TextBlock Text="Search" Style="{StaticResource JupiterPaneHeadingTextStyle}" />
+                <AutoSuggestBox x:Name="SearchBox" Grid.Row="1" Header="Find" PlaceholderText="Words or a phrase" QueryIcon="Find"
+                                QuerySubmitted="OnSearchSubmitted" AutomationProperties.Name="Find in this book" />
+                <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="16">
+                    <CheckBox x:Name="MatchCaseBox" Content="Match case" />
+                    <CheckBox x:Name="WholeWordBox" Content="Whole words" />
+                </StackPanel>
+                <StackPanel Grid.Row="3" Spacing="4">
+                    <ProgressBar x:Name="SearchProgress" Visibility="Collapsed" Minimum="0" Maximum="1" />
+                    <TextBlock x:Name="SearchSummary" Style="{StaticResource JupiterCaptionTextStyle}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+                <ListView x:Name="SearchResults" Grid.Row="4" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="OnSearchResultClicked"
+                          AutomationProperties.Name="Search results">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="local:SearchRow">
+                            <StackPanel Padding="0,8" Spacing="4">
+                                <TextBlock Text="{x:Bind PageLabel}" Style="{StaticResource JupiterCaptionStrongTextStyle}" />
+                                <TextBlock Text="{x:Bind Context}" Style="{StaticResource JupiterBodyTextStyle}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
 
             <Grid x:Name="ReaderArea" Grid.Column="2">
                 <Grid.RowDefinitions>
@@ -124,10 +171,12 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock x:Name="StatusText" Style="{StaticResource JupiterCaptionTextStyle}" VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
-            <TextBlock x:Name="DetailText" Grid.Column="1" Style="{StaticResource JupiterCaptionTextStyle}" VerticalAlignment="Center" />
+            <TextBlock x:Name="SearchStatusText" Grid.Column="1" Style="{StaticResource JupiterCaptionTextStyle}" VerticalAlignment="Center" />
+            <TextBlock x:Name="DetailText" Grid.Column="2" Style="{StaticResource JupiterCaptionTextStyle}" VerticalAlignment="Center" />
         </Grid>
     </Grid>
 </Window>

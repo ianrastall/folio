@@ -14,6 +14,7 @@ use std::path::Path;
 
 use libloading::os::windows::{Library, Symbol};
 
+use crate::book::{PageHit, PagePoint, SearchOptions, Selection, TextRect};
 use crate::text::{collapse_whitespace, utf16le};
 use crate::{Error, ErrorKind, Result, TocEntry};
 
@@ -23,6 +24,8 @@ type BitmapHandle = *mut c_void;
 type Bookmark = *mut c_void;
 type Dest = *mut c_void;
 type Action = *mut c_void;
+type TextPage = *mut c_void;
+type SearchHandle = *mut c_void;
 
 #[repr(C)]
 struct SizeF {
@@ -51,6 +54,17 @@ const FPDF_ERR_SECURITY: c_ulong = 5;
 const FPDF_ANNOT: c_int = 0x01;
 const FPDF_BITMAP_BGRA: c_int = 4;
 const PDFACTION_GOTO: c_ulong = 1;
+const FPDF_MATCHCASE: c_ulong = 0x1;
+const FPDF_MATCHWHOLEWORD: c_ulong = 0x2;
+/// Matches found on one page beyond this are dropped.
+const MAX_PAGE_HITS: usize = 1000;
+/// Characters of context on each side of a match.
+const CONTEXT: c_int = 40;
+/// Points of tolerance when finding the character under the pointer.
+const HIT_TOLERANCE: f64 = 4.0;
+/// Device units per point for converting between page space and fractions of
+/// the page, fine enough that rounding to whole units does not show.
+const UNITS_PER_POINT: f32 = 64.0;
 const MAX_OUTLINE: usize = 20_000;
 const MAX_OUTLINE_DEPTH: u32 = 16;
 /// Largest bitmap rendered: 16384 pixels on a side and 128 megapixels in all.
@@ -122,6 +136,22 @@ api! {
     FPDFAction_GetType: fn(Action) -> c_ulong;
     FPDFAction_GetDest: fn(Document, Action) -> Dest;
     FPDFDest_GetDestPageIndex: fn(Document, Dest) -> c_int;
+    FPDF_PageToDevice: fn(Page, c_int, c_int, c_int, c_int, c_int, f64, f64, *mut c_int, *mut c_int) -> c_int;
+    FPDF_DeviceToPage: fn(Page, c_int, c_int, c_int, c_int, c_int, c_int, c_int, *mut f64, *mut f64) -> c_int;
+    FPDFText_LoadPage: fn(Page) -> TextPage;
+    FPDFText_ClosePage: fn(TextPage);
+    FPDFText_CountChars: fn(TextPage) -> c_int;
+    FPDFText_GetUnicode: fn(TextPage, c_int) -> u32;
+    FPDFText_GetText: fn(TextPage, c_int, c_int, *mut u16) -> c_int;
+    FPDFText_CountRects: fn(TextPage, c_int, c_int) -> c_int;
+    FPDFText_GetRect: fn(TextPage, c_int, *mut f64, *mut f64, *mut f64, *mut f64) -> c_int;
+    FPDFText_GetCharIndexAtPos: fn(TextPage, f64, f64, f64, f64) -> c_int;
+    FPDFText_GetCharBox: fn(TextPage, c_int, *mut f64, *mut f64, *mut f64, *mut f64) -> c_int;
+    FPDFText_FindStart: fn(TextPage, *const u16, c_ulong, c_int) -> SearchHandle;
+    FPDFText_FindNext: fn(SearchHandle) -> c_int;
+    FPDFText_GetSchResultIndex: fn(SearchHandle) -> c_int;
+    FPDFText_GetSchCount: fn(SearchHandle) -> c_int;
+    FPDFText_FindClose: fn(SearchHandle);
 }
 
 /// What is read from a PDF when it is opened.
@@ -136,6 +166,8 @@ struct OpenDocument {
     handle: Document,
     _source: Box<Source>,
     page_count: u32,
+    /// Each page's displayed size in points, for converting text positions.
+    sizes: Vec<(f32, f32)>,
 }
 
 pub struct PdfEngine {
@@ -221,7 +253,8 @@ impl PdfEngine {
             unsafe { (self.api.FPDF_CloseDocument)(handle) };
             return Err(Error::new(ErrorKind::Damaged, "The PDF has no pages."));
         }
-        self.documents.insert(id, OpenDocument { handle, _source: source, page_count: count as u32 });
+        self.documents
+            .insert(id, OpenDocument { handle, _source: source, page_count: count as u32, sizes: info.pages.clone() });
         Ok(info)
     }
 
@@ -347,6 +380,226 @@ impl PdfEngine {
             }
             u32::try_from((self.api.FPDFDest_GetDestPageIndex)(document, dest)).ok()
         }
+    }
+}
+
+/// A page loaded with its text layer, closed when dropped. Positions are
+/// converted through a virtual device the size of the displayed page at
+/// [`UNITS_PER_POINT`], so fractions match what the renderer draws.
+struct TextLayer<'a> {
+    api: &'a Api,
+    page: Page,
+    text: TextPage,
+    width: c_int,
+    height: c_int,
+}
+
+impl Drop for TextLayer<'_> {
+    fn drop(&mut self) {
+        // SAFETY: both were loaded by `PdfEngine::text_layer` and are closed once, text first.
+        unsafe {
+            (self.api.FPDFText_ClosePage)(self.text);
+            (self.api.FPDF_ClosePage)(self.page);
+        }
+    }
+}
+
+impl TextLayer<'_> {
+    fn char_count(&self) -> c_int {
+        // SAFETY: a live text page.
+        unsafe { (self.api.FPDFText_CountChars)(self.text) }.max(0)
+    }
+
+    fn text(&self, start: c_int, count: c_int) -> String {
+        if count <= 0 {
+            return String::new();
+        }
+        let mut buffer = vec![0u16; count as usize + 1];
+        // SAFETY: the buffer holds count + 1 UTF-16 units, as the API requires.
+        let written = unsafe { (self.api.FPDFText_GetText)(self.text, start, count, buffer.as_mut_ptr()) };
+        let units = &buffer[..(written.max(1) as usize - 1).min(count as usize)];
+        String::from_utf16_lossy(units)
+    }
+
+    fn to_fraction(&self, x: f64, y: f64) -> (f32, f32) {
+        let (mut dx, mut dy) = (0, 0);
+        // SAFETY: a live page and local outputs.
+        unsafe { (self.api.FPDF_PageToDevice)(self.page, 0, 0, self.width, self.height, 0, x, y, &mut dx, &mut dy) };
+        (dx as f32 / self.width as f32, dy as f32 / self.height as f32)
+    }
+
+    fn to_page(&self, point: PagePoint) -> (f64, f64) {
+        let dx = (point.x.clamp(0.0, 1.0) * self.width as f32).round() as c_int;
+        let dy = (point.y.clamp(0.0, 1.0) * self.height as f32).round() as c_int;
+        let (mut x, mut y) = (0.0, 0.0);
+        // SAFETY: a live page and local outputs.
+        unsafe { (self.api.FPDF_DeviceToPage)(self.page, 0, 0, self.width, self.height, 0, dx, dy, &mut x, &mut y) };
+        (x, y)
+    }
+
+    /// The rectangles covering `count` characters from `start`, one per line run.
+    fn rects(&self, start: c_int, count: c_int) -> Vec<TextRect> {
+        // SAFETY: a live text page; out-of-range values return 0.
+        let n = unsafe { (self.api.FPDFText_CountRects)(self.text, start, count) };
+        (0..n)
+            .filter_map(|i| {
+                let (mut left, mut top, mut right, mut bottom) = (0.0, 0.0, 0.0, 0.0);
+                // SAFETY: an index below the count just returned, and local outputs.
+                let ok =
+                    unsafe { (self.api.FPDFText_GetRect)(self.text, i, &mut left, &mut top, &mut right, &mut bottom) };
+                if ok == 0 {
+                    return None;
+                }
+                let (x1, y1) = self.to_fraction(left, top);
+                let (x2, y2) = self.to_fraction(right, bottom);
+                Some(TextRect { left: x1.min(x2), top: y1.min(y2), right: x1.max(x2), bottom: y1.max(y2) })
+            })
+            .collect()
+    }
+
+    /// The character under a point, or the nearest one on the page.
+    fn char_at(&self, point: PagePoint) -> Option<c_int> {
+        let (x, y) = self.to_page(point);
+        // SAFETY: a live text page.
+        let index = unsafe { (self.api.FPDFText_GetCharIndexAtPos)(self.text, x, y, HIT_TOLERANCE, HIT_TOLERANCE) };
+        if index >= 0 {
+            return Some(index);
+        }
+        let mut best: Option<(f64, c_int)> = None;
+        for i in 0..self.char_count() {
+            let (mut left, mut right, mut bottom, mut top) = (0.0, 0.0, 0.0, 0.0);
+            // SAFETY: an index in range and local outputs.
+            if unsafe { (self.api.FPDFText_GetCharBox)(self.text, i, &mut left, &mut right, &mut bottom, &mut top) }
+                == 0
+                || right <= left
+            {
+                continue;
+            }
+            // Distance from the point to the box; lines weigh more than columns,
+            // so a point beside a line picks that line.
+            let dx = if x < left {
+                left - x
+            } else if x > right {
+                x - right
+            } else {
+                0.0
+            };
+            let dy = if y < bottom {
+                bottom - y
+            } else if y > top {
+                y - top
+            } else {
+                0.0
+            };
+            let distance = dx + dy * 4.0;
+            if best.is_none_or(|(d, _)| distance < d) {
+                best = Some((distance, i));
+            }
+        }
+        best.map(|(_, i)| i)
+    }
+
+    fn is_word_char(&self, index: c_int) -> bool {
+        // SAFETY: callers keep the index in range.
+        let code = unsafe { (self.api.FPDFText_GetUnicode)(self.text, index) };
+        char::from_u32(code).is_some_and(|c| c.is_alphanumeric() || c == '\'' || c == '\u{2019}' || c == '-')
+    }
+}
+
+impl PdfEngine {
+    fn text_layer(&self, id: u64, page: u32) -> Result<TextLayer<'_>> {
+        let document =
+            self.documents.get(&id).ok_or_else(|| Error::new(ErrorKind::InvalidArgument, "That PDF is not open."))?;
+        if page >= document.page_count {
+            return Err(Error::new(ErrorKind::InvalidArgument, format!("The PDF has no page {}.", page + 1)));
+        }
+        let (w, h) = document.sizes[page as usize];
+        // SAFETY: a live document and a page index in range.
+        let handle = unsafe { (self.api.FPDF_LoadPage)(document.handle, page as c_int) };
+        if handle.is_null() {
+            return Err(Error::new(ErrorKind::Damaged, format!("Page {} could not be read.", page + 1)));
+        }
+        // SAFETY: a live page.
+        let text = unsafe { (self.api.FPDFText_LoadPage)(handle) };
+        if text.is_null() {
+            // SAFETY: the page loaded above, closed once.
+            unsafe { (self.api.FPDF_ClosePage)(handle) };
+            return Err(Error::new(ErrorKind::Damaged, format!("The text of page {} could not be read.", page + 1)));
+        }
+        Ok(TextLayer {
+            api: &self.api,
+            page: handle,
+            text,
+            width: ((w * UNITS_PER_POINT).round() as c_int).max(1),
+            height: ((h * UNITS_PER_POINT).round() as c_int).max(1),
+        })
+    }
+
+    /// The matches for `query` on one page, at most [`MAX_PAGE_HITS`].
+    pub fn search(&mut self, id: u64, page: u32, query: &str, options: SearchOptions) -> Result<Vec<PageHit>> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let layer = self.text_layer(id, page)?;
+        let wide: Vec<u16> = query.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut flags = 0;
+        if options.match_case {
+            flags |= FPDF_MATCHCASE;
+        }
+        if options.whole_word {
+            flags |= FPDF_MATCHWHOLEWORD;
+        }
+        let total = layer.char_count();
+        let mut hits = Vec::new();
+        // SAFETY: a live text page and a NUL-terminated UTF-16 query that outlives the search.
+        let search = unsafe { (self.api.FPDFText_FindStart)(layer.text, wide.as_ptr(), flags, 0) };
+        if search.is_null() {
+            return Ok(hits);
+        }
+        // SAFETY: a live search handle, closed once below.
+        while hits.len() < MAX_PAGE_HITS && unsafe { (self.api.FPDFText_FindNext)(search) } != 0 {
+            // SAFETY: as above.
+            let (start, count) =
+                unsafe { ((self.api.FPDFText_GetSchResultIndex)(search), (self.api.FPDFText_GetSchCount)(search)) };
+            if start < 0 || count <= 0 {
+                break;
+            }
+            let before = (start - CONTEXT).max(0);
+            let after = (start + count + CONTEXT).min(total);
+            let mut context = collapse_whitespace(&layer.text(before, after - before));
+            if before > 0 {
+                context.insert(0, '…');
+            }
+            if after < total {
+                context.push('…');
+            }
+            hits.push(PageHit { rects: layer.rects(start, count), context });
+        }
+        // SAFETY: the search started above, closed once.
+        unsafe { (self.api.FPDFText_FindClose)(search) };
+        Ok(hits)
+    }
+
+    /// The text between two points on a page, in reading order.
+    pub fn select(&mut self, id: u64, page: u32, from: PagePoint, to: PagePoint, by_word: bool) -> Result<Selection> {
+        let layer = self.text_layer(id, page)?;
+        let total = layer.char_count();
+        let (Some(a), Some(b)) = (layer.char_at(from), layer.char_at(to)) else {
+            return Ok(Selection::default());
+        };
+        let (mut start, mut end) = (a.min(b), a.max(b));
+        if by_word {
+            while start > 0 && layer.is_word_char(start - 1) && layer.is_word_char(start) {
+                start -= 1;
+            }
+            while end + 1 < total && layer.is_word_char(end + 1) && layer.is_word_char(end) {
+                end += 1;
+            }
+        }
+        let count = end - start + 1;
+        let text = layer.text(start, count).replace("\r\n", "\n").replace('\r', "\n");
+        Ok(Selection { text: text.trim_end_matches('\0').to_owned(), rects: layer.rects(start, count) })
     }
 }
 

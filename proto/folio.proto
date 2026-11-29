@@ -31,6 +31,8 @@ message Request {
     RecentBooks recent_books = 6;
     ClearRecent clear_recent = 7;
     ListFormats list_formats = 8;
+    SearchPage search_page = 9;
+    SelectText select_text = 10;
   }
 }
 
@@ -65,6 +67,55 @@ message ClearRecent {}
 
 // The formats this core opens, for file pickers and messages.
 message ListFormats {}
+
+// Paged books: the matches for a query on one page. The shell searches a
+// book page by page, so pages can be drawn in between and a search stops at
+// any page. Formats without a text layer return no matches.
+message SearchPage {
+  uint64 book_id = 1;
+  uint32 page = 2;
+  string query = 3;
+  bool match_case = 4;
+  bool whole_word = 5;
+}
+
+// Paged books: the text between two points on a page, in reading order.
+// Points are fractions of the page's width and height from its top left.
+message SelectText {
+  uint64 book_id = 1;
+  uint32 page = 2;
+  float from_x = 3;
+  float from_y = 4;
+  float to_x = 5;
+  float to_y = 6;
+  // Widen the selection to whole words (a double-click).
+  bool by_word = 7;
+}
+
+// A rectangle on a page, as fractions of its width and height from the top
+// left, rotation applied.
+message TextRect {
+  float left = 1;
+  float top = 2;
+  float right = 3;
+  float bottom = 4;
+}
+
+message PageHit {
+  // One rectangle per line the match covers.
+  repeated TextRect rects = 1;
+  // The text around the match.
+  string context = 2;
+}
+
+message PageHits {
+  repeated PageHit hits = 1;
+}
+
+message Selection {
+  string text = 1;
+  repeated TextRect rects = 2;
+}
 
 // How a book is shown: reflowable books (EPUB and the formats converted to
 // the same shape) in the reading view, paged books (PDF and other fixed-page
@@ -219,5 +270,7 @@ message Response {
     Resource resource = 5;
     RecentList recent = 6;
     FormatList formats = 7;
+    PageHits page_hits = 8;
+    Selection selection = 9;
   }
 }

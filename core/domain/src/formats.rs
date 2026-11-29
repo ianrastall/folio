@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use zip::ZipArchive;
 
-use crate::book::{Content, Layout, Loaded, Pages, Resources};
+use crate::book::{Content, Layout, Loaded, PageHit, PagePoint, Pages, Resources, SearchOptions, Selection};
 use crate::drm::{self, Drm};
 use crate::epub::Epub;
 use crate::pdf::PdfEngine;
@@ -157,6 +157,18 @@ impl Pages for PdfBook {
         let mut engine = lock(&PDF_ENGINE);
         let engine = engine.as_mut().ok_or_else(|| Error::new(ErrorKind::Engine, "The PDF engine is not loaded."))?;
         engine.render(self.id, page, width, height)
+    }
+
+    fn search(&self, page: u32, query: &str, options: SearchOptions) -> Result<Vec<PageHit>> {
+        let mut engine = lock(&PDF_ENGINE);
+        let engine = engine.as_mut().ok_or_else(|| Error::new(ErrorKind::Engine, "The PDF engine is not loaded."))?;
+        engine.search(self.id, page, query, options)
+    }
+
+    fn select(&self, page: u32, from: PagePoint, to: PagePoint, by_word: bool) -> Result<Selection> {
+        let mut engine = lock(&PDF_ENGINE);
+        let engine = engine.as_mut().ok_or_else(|| Error::new(ErrorKind::Engine, "The PDF engine is not loaded."))?;
+        engine.select(self.id, page, from, to, by_word)
     }
 }
 

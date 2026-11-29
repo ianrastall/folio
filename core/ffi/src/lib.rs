@@ -34,6 +34,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use folio_core::book::{PagePoint, SearchOptions};
 use folio_core::{Bitmap, Core};
 use prost::Message;
 
@@ -143,6 +144,21 @@ pub fn dispatch(core: &Core, req: messages::Request) -> messages::Response {
             }))
         }
         Some(C::ClearRecent(_)) => done(core.clear_recent()),
+        Some(C::SearchPage(q)) => {
+            let options = SearchOptions { match_case: q.match_case, whole_word: q.whole_word };
+            match core.search_page(q.book_id, q.page, &q.query, options) {
+                Ok(hits) => ok(response::Result::PageHits(convert::page_hits(&hits))),
+                Err(e) => domain_error(id, &e),
+            }
+        }
+        Some(C::SelectText(t)) => {
+            let from = PagePoint { x: t.from_x, y: t.from_y };
+            let to = PagePoint { x: t.to_x, y: t.to_y };
+            match core.select_text(t.book_id, t.page, from, to, t.by_word) {
+                Ok(selection) => ok(response::Result::Selection(convert::selection(&selection))),
+                Err(e) => domain_error(id, &e),
+            }
+        }
         Some(C::ListFormats(_)) => ok(response::Result::Formats(messages::FormatList {
             formats: core.formats().iter().map(convert::format_info).collect(),
         })),
@@ -565,6 +581,40 @@ mod tests {
         // SAFETY: a live bitmap and local outputs.
         assert_eq!(unsafe { folio_bitmap_data(bitmap, &mut ptr, &mut len, &mut w, &mut h, &mut stride) }, FOLIO_OK);
         assert_eq!((w, h, stride, len), (200, 150, 800, 120_000));
+        let found = call(
+            core,
+            messages::Request {
+                request_id: 2,
+                command: Some(request::Command::SearchPage(messages::SearchPage {
+                    book_id: info.book_id,
+                    page: 0,
+                    query: "lamp".into(),
+                    match_case: false,
+                    whole_word: true,
+                })),
+            },
+        );
+        let Some(response::Result::PageHits(hits)) = found.result else { panic!("unexpected {found:?}") };
+        assert_eq!(hits.hits.len(), 3);
+        let r = &hits.hits[0].rects[0];
+        let y = (r.top + r.bottom) / 2.0;
+        let selected = call(
+            core,
+            messages::Request {
+                request_id: 3,
+                command: Some(request::Command::SelectText(messages::SelectText {
+                    book_id: info.book_id,
+                    page: 0,
+                    from_x: r.left + 0.01,
+                    from_y: y,
+                    to_x: r.left + 0.01,
+                    to_y: y,
+                    by_word: true,
+                })),
+            },
+        );
+        let Some(response::Result::Selection(s)) = selected.result else { panic!("unexpected {selected:?}") };
+        assert_eq!(s.text, "lamp");
         // SAFETY: freed once each.
         unsafe {
             folio_bitmap_free(bitmap);

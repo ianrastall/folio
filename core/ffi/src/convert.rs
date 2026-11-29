@@ -1,5 +1,6 @@
 //! Conversions between the domain types and the protobuf messages.
 
+use folio_core::book::{PageHit, Selection, TextRect};
 use folio_core::formats::FormatInfo;
 use folio_core::{BookInfo, Drm, ErrorKind, Format, Layout, Position, RecentBook};
 
@@ -52,6 +53,23 @@ pub fn format(format: Option<Format>) -> messages::BookFormat {
         Some(Format::Epub) => messages::BookFormat::Epub,
         None => messages::BookFormat::Unspecified,
     }
+}
+
+pub fn text_rect(r: &TextRect) -> messages::TextRect {
+    messages::TextRect { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+}
+
+pub fn page_hits(hits: &[PageHit]) -> messages::PageHits {
+    messages::PageHits {
+        hits: hits
+            .iter()
+            .map(|h| messages::PageHit { rects: h.rects.iter().map(text_rect).collect(), context: h.context.clone() })
+            .collect(),
+    }
+}
+
+pub fn selection(s: &Selection) -> messages::Selection {
+    messages::Selection { text: s.text.clone(), rects: s.rects.iter().map(text_rect).collect() }
 }
 
 pub fn position_to_message(p: &Position) -> messages::Position {

@@ -1,5 +1,15 @@
 # Validation
 
+## 0.3.0 (29 November 2026): PDF search and selection
+
+- Rust tests: search on the fixture PDF finds the three matches of "lamp" on page 1. The match rectangles fall where the text is drawn, and the context includes the surrounding words. Match case and whole words exclude what they should, a blank query finds nothing, and an absent page is an error. Selection by drag returns exactly "lamp", by double-click the whole word, and from the margin the nearest word on that line. Search and selection also go through the ABI.
+- C# binding check: search with rectangles and context, and word selection, through the managed interop.
+- In the app (debug build, driven by UI Automation and a short mouse script):
+  - "boathouse" in the 240-page test PDF: 900 matches on 240 pages. The view jumped to the first match at the reader's page (143), with matches highlighted and the current one outlined, and the status bar showed "Search completed".
+  - Real book, Knuth's Volume 2 (783 pages): "random" found 1,132 matches on 317 pages in 4.7 s, while the page view kept drawing.
+  - A double-click selected "boathouse", and a drag along a line selected "By morning the ri". Edit > Copy put exactly that text on the clipboard.
+- Not tested: Edit > Copy from an EPUB-style book's selection, and search in very large (several thousand page) PDFs.
+
 ## 0.2.0 (29 November 2026): two kinds of book, DRM named
 
 - Rust tests: 27 pass (24 in the core, 3 at the ABI), run in parallel three times. They cover the format list (one entry per format, stable keys), detection by content before extension (an EPUB named .pdf and the reverse), and a message for unknown files that names the supported formats. They also check DRM recognition: Adobe (rights.xml, and an EBX_HANDLER PDF through PDFium), Readium LCP, Apple and unknown encryption each give `ErrorKind::Drm` with the scheme, while font obfuscation still opens. Through the ABI, `ListFormats` and a DRM error carry their scheme. Running tests in parallel showed that two PDF engines in one process crash PDFium, so the engine and book ids are now process-wide.

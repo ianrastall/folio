@@ -81,6 +81,23 @@ public sealed class FolioCore : IDisposable
 
     public void ClearRecent() => Call(new Request { ClearRecent = new ClearRecent() });
 
+    /// <summary>Paged books: the matches for a query on one page.</summary>
+    public IReadOnlyList<PageHit> SearchPage(ulong bookId, uint page, string query, bool matchCase, bool wholeWord) =>
+        Call(new Request
+        {
+            SearchPage = new SearchPage { BookId = bookId, Page = page, Query = query, MatchCase = matchCase, WholeWord = wholeWord },
+        }).PageHits.Hits;
+
+    /// <summary>Paged books: the text between two points on a page (fractions of its size from the top left).</summary>
+    public Selection SelectText(ulong bookId, uint page, float fromX, float fromY, float toX, float toY, bool byWord) =>
+        Call(new Request
+        {
+            SelectText = new SelectText
+            {
+                BookId = bookId, Page = page, FromX = fromX, FromY = fromY, ToX = toX, ToY = toY, ByWord = byWord,
+            },
+        }).Selection;
+
     /// <summary>The formats this core opens, with their extensions and layout.</summary>
     public IReadOnlyList<FormatInfo> ListFormats() => Call(new Request { ListFormats = new ListFormats() }).Formats.Formats;
 

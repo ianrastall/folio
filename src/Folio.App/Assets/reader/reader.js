@@ -334,6 +334,13 @@ ${family}
     }
   });
 
+  // Edit > Copy from the shell, when the book does not have keyboard focus.
+  window.folioSelectedText = () => {
+    const doc = frame.contentDocument;
+    const selection = doc && doc.getSelection();
+    return selection ? selection.toString() : '';
+  };
+
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('wheel', onWheel, { passive: false, capture: true });
   window.addEventListener('resize', scheduleRelayout);

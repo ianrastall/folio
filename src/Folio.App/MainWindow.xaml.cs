@@ -23,6 +23,12 @@ public sealed record RecentRow(string Path, string Title, string Detail, bool Ex
     public override string ToString() => $"{Title}, {Detail}";
 }
 
+/// <summary>A search match in the Search pane.</summary>
+public sealed record SearchRow(int Index, int Page, string PageLabel, string Context)
+{
+    public override string ToString() => $"{PageLabel}: {Context}";
+}
+
 /// <summary>A Contents entry, shown by its title.</summary>
 public sealed record TocRow(TocEntry Entry)
 {
@@ -44,6 +50,12 @@ public sealed partial class MainWindow : Window
     private int _openRequest;           // the newest open asked for; older answers are dropped
     private string? _recentProblem;
     private bool _closed, _saveFailed;
+    private const int MaxSearchHits = 5000;
+    private readonly List<PageView.Hit> _hits = [];
+    private readonly System.Collections.ObjectModel.ObservableCollection<SearchRow> _searchRows = [];
+    private CancellationTokenSource? _searchCancel;
+    private int _currentHit = -1;
+    private bool _searchVisible;
 
     public MainWindow(StartupOptions options)
     {
@@ -57,6 +69,7 @@ public sealed partial class MainWindow : Window
         _saveTimer.Interval = TimeSpan.FromSeconds(1.5);
         _saveTimer.IsRepeating = false;
         _saveTimer.Tick += (_, _) => SavePosition();
+        SearchResults.ItemsSource = _searchRows;
         // A closed InfoBar still takes its margin; collapse it so the book starts at the top.
         Notice.Closed += (_, _) => Notice.Visibility = Visibility.Collapsed;
         RestoreBounds();
@@ -162,7 +175,9 @@ public sealed partial class MainWindow : Window
         IReaderView view;
         if (info.Layout == BookLayout.Paged)
         {
-            view = new PageView(_core, info);
+            var paged = new PageView(_core, info);
+            paged.SelectionChanged += ShowEditCommands;
+            view = paged;
         }
         else
         {
@@ -200,6 +215,7 @@ public sealed partial class MainWindow : Window
         {
             return;
         }
+        ClearSearch();
         _saveTimer.Stop();
         SavePosition();
         _view.PlaceChanged -= OnPlaceChanged;
@@ -385,6 +401,9 @@ public sealed partial class MainWindow : Window
         }
         bool pdf = _view is PageView;
         GoToPageItem.IsEnabled = pdf;
+        FindItem.IsEnabled = SearchPaneItem.IsEnabled = pdf;
+        ApplySearchPane();
+        ShowEditCommands();
         FitWidthItem.IsEnabled = FitPageItem.IsEnabled = pdf;
         bool chapters = _view is ReflowableView || (_view as PageView)?.HasChapters == true;
         NextChapterItem.IsEnabled = PreviousChapterItem.IsEnabled = open && chapters;
@@ -573,8 +592,9 @@ public sealed partial class MainWindow : Window
     {
         static bool Down(VirtualKey key) =>
             InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        bool inReader = _view is not null && IsInReader(FocusManager.GetFocusedElement(Root.XamlRoot) as DependencyObject);
-        if (HandleKey(e.Key, Down(VirtualKey.Control), Down(VirtualKey.Shift), Down(VirtualKey.Menu), inReader))
+        var focused = FocusManager.GetFocusedElement(Root.XamlRoot) as DependencyObject;
+        bool inReader = _view is not null && IsInReader(focused);
+        if (HandleKey(e.Key, Down(VirtualKey.Control), Down(VirtualKey.Shift), Down(VirtualKey.Menu), inReader, typing: focused is TextBox))
         {
             e.Handled = true;
         }
@@ -599,9 +619,15 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Every shortcut, from XAML focus or from a key pressed inside the reflowable view.</summary>
-    private bool HandleKey(VirtualKey key, bool control, bool shift, bool alt, bool inReader)
+    private bool HandleKey(VirtualKey key, bool control, bool shift, bool alt, bool inReader, bool typing = false)
     {
         if (alt)
+        {
+            return false;
+        }
+        // In a text field, editing and caret keys belong to the field.
+        if (typing && control && key is VirtualKey.C or VirtualKey.X or VirtualKey.V or VirtualKey.A or VirtualKey.Z or VirtualKey.Y
+            or VirtualKey.Left or VirtualKey.Right or VirtualKey.Home or VirtualKey.End or VirtualKey.Back or VirtualKey.Delete)
         {
             return false;
         }
@@ -609,6 +635,8 @@ public sealed partial class MainWindow : Window
         {
             switch (key)
             {
+                case VirtualKey.C: _ = CopyAsync(); return _view is not null;
+                case VirtualKey.F: OpenSearch(); return true;
                 case VirtualKey.O: _ = PickAndOpenAsync(); return true;
                 case VirtualKey.W: CloseBook(); return true;
                 case (VirtualKey)188: OpenSettings(); return true;               // Ctrl+,
@@ -629,6 +657,7 @@ public sealed partial class MainWindow : Window
         switch (key)
         {
             case VirtualKey.F11: ToggleFullScreen(); return true;
+            case VirtualKey.F3: StepHit(shift ? -1 : 1); return true;
             case VirtualKey.F1: _ = ShowShortcutsAsync(); return true;
             case VirtualKey.Escape when AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen:
                 ToggleFullScreen();
@@ -796,7 +825,228 @@ public sealed partial class MainWindow : Window
         AppWindow.SetPresenter(full ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);
         Menu.Visibility = StatusBar.Visibility = full ? Visibility.Collapsed : Visibility.Visible;
         ApplyContentsPane();
+        ApplySearchPane();
         _view?.FocusReader();
+    }
+
+    // ------------------------------------------------------------------
+    // Edit: copy and search
+
+    private void ShowEditCommands()
+    {
+        CopyItem.IsEnabled = _view is ReflowableView || (_view as PageView)?.HasSelection == true;
+        FindNextItem.IsEnabled = FindPreviousItem.IsEnabled = _hits.Count > 0;
+    }
+
+    private async void OnCopy(object sender, RoutedEventArgs e) => await CopyAsync();
+
+    private async Task CopyAsync()
+    {
+        bool copied = false;
+        if (_view is PageView paged)
+        {
+            copied = paged.CopySelection();
+        }
+        else if (_view is ReflowableView reflowable && await reflowable.SelectedTextAsync() is { Length: > 0 } text)
+        {
+            var package = new DataPackage();
+            package.SetText(text);
+            Clipboard.SetContent(package);
+            copied = true;
+        }
+        if (copied)
+        {
+            StatusText.Text = "Copied";
+        }
+    }
+
+    private void OnFind(object sender, RoutedEventArgs e) => OpenSearch();
+
+    private void OnToggleSearch(object sender, RoutedEventArgs e)
+    {
+        _searchVisible = !_searchVisible;
+        if (!_searchVisible)
+        {
+            ClearSearch();
+        }
+        ApplySearchPane();
+    }
+
+    /// <summary>Ctrl+F: shows the Search pane and puts the cursor in the Find box.</summary>
+    private void OpenSearch()
+    {
+        if (_view is not PageView)
+        {
+            return;
+        }
+        _searchVisible = true;
+        ApplySearchPane();
+        SearchBox.Focus(FocusState.Keyboard);
+    }
+
+    private void ApplySearchPane()
+    {
+        bool full = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
+        bool visible = _searchVisible && _view is PageView && !full;
+        SearchPaneItem.IsChecked = _searchVisible;
+        SearchPane.Visibility = SearchSplitter.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        SearchColumn.MinWidth = visible ? 240 : 0;
+        SearchColumn.Width = new GridLength(visible ? 320 : 0);
+    }
+
+    private void OnSearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args) => _ = SearchAsync(args.QueryText);
+
+    /// <summary>Stops a running search and removes its matches.</summary>
+    private void ClearSearch()
+    {
+        _searchCancel?.Cancel();
+        _searchCancel = null;
+        _hits.Clear();
+        _searchRows.Clear();
+        _currentHit = -1;
+        SearchProgress.Visibility = Visibility.Collapsed;
+        SearchSummary.Text = "";
+        SearchStatusText.Text = "";
+        (_view as PageView)?.SetHits([], -1);
+        ShowEditCommands();
+    }
+
+    /// <summary>
+    /// Searches the book page by page in the background, listing matches as
+    /// they are found. The first match at or after the reader's page is shown
+    /// as soon as it is found. A new search, or closing the book, stops this one.
+    /// </summary>
+    private async Task SearchAsync(string query)
+    {
+        if (_core is null || _book is not { } book || _view is not PageView view)
+        {
+            return;
+        }
+        ClearSearch();
+        query = query.Trim();
+        if (query.Length == 0)
+        {
+            return;
+        }
+        var cancel = new CancellationTokenSource();
+        _searchCancel = cancel;
+        bool matchCase = MatchCaseBox.IsChecked == true, wholeWord = WholeWordBox.IsChecked == true;
+        int pages = view.PageCount, start = view.CurrentIndex, pagesWithHits = 0;
+        bool shown = false, truncated = false, failed = false;
+        SearchProgress.Value = 0;
+        SearchProgress.Visibility = Visibility.Visible;
+        for (int page = 0; page < pages && !cancel.IsCancellationRequested; page++)
+        {
+            IReadOnlyList<PageHit> found;
+            try
+            {
+                int index = page;
+                found = await Task.Run(() => _core.SearchPage(book.BookId, (uint)index, query, matchCase, wholeWord));
+            }
+            catch (FolioCoreException e)
+            {
+                AppLog.Write($"Searching page {page + 1} of {book.Path} failed: {e.Message}");
+                failed = true;
+                break;
+            }
+            if (cancel.IsCancellationRequested || !ReferenceEquals(_view, view))
+            {
+                return;
+            }
+            if (found.Count > 0)
+            {
+                pagesWithHits++;
+                foreach (var hit in found)
+                {
+                    if (_hits.Count >= MaxSearchHits)
+                    {
+                        truncated = true;
+                        break;
+                    }
+                    _hits.Add(new PageView.Hit(page, hit.Rects));
+                    _searchRows.Add(new SearchRow(_hits.Count - 1, page, $"Page {page + 1}", hit.Context));
+                }
+                view.SetHits(_hits, _currentHit);
+                if (!shown && page >= start)
+                {
+                    shown = true;
+                    SelectHit(_hits.Count - found.Count);
+                }
+            }
+            SearchProgress.Value = (page + 1.0) / pages;
+            string progress = $"Searching: {page + 1} of {pages} pages, {Matches(_hits.Count)}";
+            SearchSummary.Text = progress;
+            SearchStatusText.Text = progress;
+            if (truncated)
+            {
+                break;
+            }
+        }
+        if (cancel.IsCancellationRequested)
+        {
+            return;
+        }
+        SearchProgress.Visibility = Visibility.Collapsed;
+        if (!shown && _hits.Count > 0)
+        {
+            SelectHit(0);
+        }
+        SearchSummary.Text = failed
+            ? $"Failed: the search stopped after {Matches(_hits.Count)}. The PDF may be damaged."
+            : _hits.Count == 0
+                ? $"No matches for \u201c{query}\u201d."
+                : truncated
+                    ? $"Showing the first {MaxSearchHits:N0} matches."
+                    : $"{Matches(_hits.Count)} on {pagesWithHits} {(pagesWithHits == 1 ? "page" : "pages")}.";
+        SearchStatusText.Text = failed ? "Search failed" : $"Search completed: {Matches(_hits.Count)}";
+        if (_currentHit >= 0)
+        {
+            SearchResults.ScrollIntoView(_searchRows[_currentHit], ScrollIntoViewAlignment.Leading);
+        }
+        ShowEditCommands();
+    }
+
+    private static string Matches(int count) => count == 1 ? "1 match" : $"{count:N0} matches";
+
+    private void SelectHit(int index)
+    {
+        if (_view is not PageView view || index < 0 || index >= _hits.Count)
+        {
+            return;
+        }
+        _currentHit = index;
+        view.SetHits(_hits, index);
+        view.ShowHit(index);
+        SearchResults.SelectedIndex = index;
+        SearchResults.ScrollIntoView(_searchRows[index]);
+        ShowEditCommands();
+    }
+
+    private void OnSearchResultClicked(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is SearchRow row)
+        {
+            SelectHit(row.Index);
+        }
+    }
+
+    private void OnFindNext(object sender, RoutedEventArgs e) => StepHit(1);
+
+    private void OnFindPrevious(object sender, RoutedEventArgs e) => StepHit(-1);
+
+    /// <summary>F3 and Shift+F3: the next or previous match, wrapping at the ends.</summary>
+    private void StepHit(int direction)
+    {
+        if (_hits.Count == 0)
+        {
+            if (_view is PageView)
+            {
+                OpenSearch();
+            }
+            return;
+        }
+        int next = _currentHit < 0 ? 0 : (_currentHit + direction + _hits.Count) % _hits.Count;
+        SelectHit(next);
     }
 
     // ------------------------------------------------------------------
@@ -836,6 +1086,9 @@ public sealed partial class MainWindow : Window
             ("Ctrl++ / Ctrl+- / Ctrl+0", "Zoom in, zoom out, actual size (EPUB-style books: text size)"),
             ("Ctrl+1 / Ctrl+2", "Fit width, fit page (PDF-style books)"),
             ("Ctrl+B", "Show or hide the Contents pane"),
+            ("Ctrl+F", "Find text (PDF-style books)"),
+            ("F3 / Shift+F3", "Next or previous match"),
+            ("Ctrl+C", "Copy the selected text; drag across a page to select, double-click for a word"),
             ("Ctrl+O", "Open a book"),
             ("Ctrl+W", "Close the book"),
             ("F11", "Full screen; Escape leaves it"),

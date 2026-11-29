@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::book::{Content, Layout};
+use crate::book::{Content, Layout, PageHit, PagePoint, SearchOptions, Selection};
 use crate::formats::{self, Engines, FormatInfo};
 use crate::library::{self, Library, Opened};
 use crate::{BookInfo, Error, ErrorKind, Position, RecentBook, Result};
@@ -112,6 +112,27 @@ impl Core {
         };
         let pixels = pages.render(page, width, height)?;
         Ok(Bitmap { width, height, stride: width * 4, pixels })
+    }
+
+    fn pages(&self, id: u64) -> Result<Arc<dyn crate::book::Pages>> {
+        match &self.book(id)?.content {
+            Content::Paged(pages) => Ok(Arc::clone(pages)),
+            Content::Reflowable(_) => {
+                Err(Error::new(ErrorKind::InvalidArgument, "Reflowable books have no fixed pages."))
+            }
+        }
+    }
+
+    /// Paged books: the matches for `query` on one page. The shell searches a
+    /// book page by page, so the engine is free to draw pages in between and a
+    /// search can stop at any page.
+    pub fn search_page(&self, id: u64, page: u32, query: &str, options: SearchOptions) -> Result<Vec<PageHit>> {
+        self.pages(id)?.search(page, query, options)
+    }
+
+    /// Paged books: the text between two points on a page.
+    pub fn select_text(&self, id: u64, page: u32, from: PagePoint, to: PagePoint, by_word: bool) -> Result<Selection> {
+        self.pages(id)?.select(page, from, to, by_word)
     }
 
     pub fn save_position(&self, id: u64, position: Position) -> Result<()> {
@@ -223,6 +244,59 @@ mod tests {
         assert_eq!(&bitmap.pixels[..4], &[255, 255, 255, 255]);
         assert!(bitmap.pixels.as_chunks::<4>().0.iter().any(|p| p[0] < 128));
         assert_eq!(core.render_page(info.id, 3, 10, 10).unwrap_err().kind, ErrorKind::InvalidArgument);
+
+        // Search: every page of the fixture repeats the same sentences.
+        let options = SearchOptions::default();
+        let hits = core.search_page(info.id, 0, "lamp", options).unwrap();
+        assert_eq!(hits.len(), 3, "{hits:?}");
+        let first = &hits[0];
+        assert!(first.context.contains("lamp on the desk"), "{}", first.context);
+        let rect = first.rects[0];
+        assert!(
+            rect.left > 0.05 && rect.right < 0.5 && rect.top > 0.1 && rect.bottom < 0.3 && rect.top < rect.bottom,
+            "{rect:?}"
+        );
+        assert!(
+            core.search_page(info.id, 0, "LAMP", SearchOptions { match_case: true, whole_word: false })
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            core.search_page(info.id, 0, "lam", SearchOptions { match_case: false, whole_word: true })
+                .unwrap()
+                .is_empty()
+        );
+        assert!(core.search_page(info.id, 0, "   ", options).unwrap().is_empty());
+        assert_eq!(core.search_page(info.id, 9, "lamp", options).unwrap_err().kind, ErrorKind::InvalidArgument);
+
+        // Selection: from the start of the match to its end, then by word.
+        let mid_y = (rect.top + rect.bottom) / 2.0;
+        let selected = core
+            .select_text(
+                info.id,
+                0,
+                PagePoint { x: rect.left + 0.001, y: mid_y },
+                PagePoint { x: rect.right - 0.001, y: mid_y },
+                false,
+            )
+            .unwrap();
+        assert_eq!(selected.text, "lamp");
+        let word = core
+            .select_text(
+                info.id,
+                0,
+                PagePoint { x: rect.left + 0.01, y: mid_y },
+                PagePoint { x: rect.left + 0.01, y: mid_y },
+                true,
+            )
+            .unwrap();
+        assert_eq!(word.text, "lamp");
+        assert_eq!(word.rects.len(), 1);
+        // A point in the margin selects the nearest text rather than nothing.
+        let margin = core
+            .select_text(info.id, 0, PagePoint { x: 0.01, y: mid_y }, PagePoint { x: 0.01, y: mid_y }, true)
+            .unwrap();
+        assert_eq!(margin.text, "The");
         assert_eq!(core.render_page(info.id, 0, 0, 10).unwrap_err().kind, ErrorKind::InvalidArgument);
         core.close_book(info.id).unwrap();
         assert!(core.render_page(info.id, 0, 10, 10).is_err());

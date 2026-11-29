@@ -542,6 +542,24 @@ public sealed partial class ReflowableView : UserControl, IReaderView
 
     public void FocusReader() => _web.Focus(FocusState.Programmatic);
 
+    /// <summary>The text selected in the book, or empty.</summary>
+    public async Task<string> SelectedTextAsync()
+    {
+        if (_closed || _web.CoreWebView2 is not { } web)
+        {
+            return "";
+        }
+        string json = await web.ExecuteScriptAsync("window.folioSelectedText ? window.folioSelectedText() : ''");
+        try
+        {
+            return JsonSerializer.Deserialize<string>(json) ?? "";
+        }
+        catch (JsonException)
+        {
+            return "";
+        }
+    }
+
     public void Close()
     {
         if (_closed)

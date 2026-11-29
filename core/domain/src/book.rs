@@ -22,11 +22,60 @@ pub trait Resources: Send + Sync {
     fn read(&self, path: &str) -> Result<(String, Vec<u8>)>;
 }
 
+/// A rectangle on a page as fractions of the page's width and height,
+/// measured from its top-left corner as displayed (rotation applied), so it
+/// holds at any zoom.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextRect {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+/// A point on a page, as fractions of its width and height from the top left.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PagePoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SearchOptions {
+    pub match_case: bool,
+    pub whole_word: bool,
+}
+
+/// One match on a page: where it is, and the text around it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageHit {
+    /// One rectangle per line the match covers.
+    pub rects: Vec<TextRect>,
+    pub context: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Selection {
+    pub text: String,
+    pub rects: Vec<TextRect>,
+}
+
 /// The pages of a paged book.
 pub trait Pages: Send + Sync {
     /// Draws a page to `width` × `height` BGRA pixels (premultiplied, opaque),
     /// rows top to bottom with no padding.
     fn render(&self, page: u32, width: u32, height: u32) -> Result<Vec<u8>>;
+
+    /// The matches for `query` on one page. Formats without a text layer find nothing.
+    fn search(&self, _page: u32, _query: &str, _options: SearchOptions) -> Result<Vec<PageHit>> {
+        Ok(Vec::new())
+    }
+
+    /// The text between two points on a page, in reading order, widened to
+    /// whole words when `by_word` is set. Formats without a text layer select nothing.
+    fn select(&self, _page: u32, _from: PagePoint, _to: PagePoint, _by_word: bool) -> Result<Selection> {
+        Ok(Selection::default())
+    }
 }
 
 pub enum Content {

@@ -7,7 +7,11 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
 using Windows.System;
 
 namespace Jupiter.Folio.App;
@@ -31,9 +35,14 @@ public sealed partial class PageView : UserControl, IReaderView
     {
         public required Border Frame { get; init; }
         public required Image Image { get; init; }
+        /// <summary>Search matches and the selection, drawn over the page.</summary>
+        public required Canvas Marks { get; init; }
         public int PixelWidth;
         public bool Failed;
     }
+
+    /// <summary>A search match: its page and its rectangles as fractions of the page.</summary>
+    public sealed record Hit(int Page, IReadOnlyList<TextRect> Rects);
 
     private readonly FolioCore _core;
     private readonly BookInfo _book;
@@ -47,6 +56,13 @@ public sealed partial class PageView : UserControl, IReaderView
     private Position? _restore;
     private double? _target;            // a vertical offset asked for but not yet reached
     private bool _laidOut, _rendering, _closed, _problemShown;
+    private IReadOnlyList<Hit> _hits = [];
+    private int _currentHit = -1;
+    private int _selectionPage = -1;
+    private Selection? _selection;
+    private (int Page, Point From)? _anchor;      // where a drag selection started
+    private Point _dragTo;
+    private bool _dragged, _selecting, _selectAgain;
 
     public PageView(FolioCore core, BookInfo book)
     {
@@ -92,7 +108,14 @@ public sealed partial class PageView : UserControl, IReaderView
             }
         };
         _scroll.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnWheel), handledEventsToo: true);
+        _canvas.PointerPressed += OnPointerPressed;
+        _canvas.PointerMoved += OnPointerMoved;
+        _canvas.PointerReleased += OnPointerReleased;
+        _canvas.PointerCaptureLost += (_, _) => _anchor = null;
+        _canvas.DoubleTapped += OnDoubleTapped;
+        _canvas.ContextFlyout = CopyMenu();
         App.Current.Theme.Changed += OnThemeChanged;
+        App.Current.Accent.Changed += DrawAllMarks;
     }
 
     public event Action? PlaceChanged;
@@ -188,9 +211,12 @@ public sealed partial class PageView : UserControl, IReaderView
     {
         slot.Frame.Width = _widths[index];
         slot.Frame.Height = _heights[index];
-        Canvas.SetLeft(slot.Frame, Math.Round((_canvas.Width - _widths[index]) / 2));
+        Canvas.SetLeft(slot.Frame, PageLeft(index));
         Canvas.SetTop(slot.Frame, _tops[index]);
+        DrawMarks(index, slot);
     }
+
+    private double PageLeft(int index) => Math.Round((_canvas.Width - _widths[index]) / 2);
 
     /// <summary>The last page whose top is at or above <paramref name="y"/>.</summary>
     private int PageAt(double y)
@@ -241,15 +267,16 @@ public sealed partial class PageView : UserControl, IReaderView
             if (!_slots.ContainsKey(i))
             {
                 var image = new Image { Stretch = Stretch.Fill };
+                var marks = new Canvas { IsHitTestVisible = false };
                 var frame = new Border
                 {
-                    Child = image,
+                    Child = new Grid { Children = { image, marks } },
                     Background = JupiterTheme.Brush("JupiterSurfaceBrush", App.Current.Theme.Resolved),
                     BorderBrush = JupiterTheme.Brush("JupiterSeparatorBrush", App.Current.Theme.Resolved),
                     BorderThickness = new Thickness(1),
                 };
                 AutomationProperties.SetName(frame, $"Page {i + 1}");
-                var slot = new Slot { Frame = frame, Image = image };
+                var slot = new Slot { Frame = frame, Image = image, Marks = marks };
                 _slots[i] = slot;
                 _canvas.Children.Add(frame);
                 Place(i, slot);
@@ -340,6 +367,259 @@ public sealed partial class PageView : UserControl, IReaderView
             slot.Frame.Background = JupiterTheme.Brush("JupiterSurfaceBrush", App.Current.Theme.Resolved);
             slot.Frame.BorderBrush = JupiterTheme.Brush("JupiterSeparatorBrush", App.Current.Theme.Resolved);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Search matches and the selection
+
+    /// <summary>Raised when the selection changes; the main window enables Copy from it.</summary>
+    public event Action? SelectionChanged;
+
+    public bool HasSelection => _selection is { Text.Length: > 0 };
+
+    /// <summary>Shows search matches on their pages; <paramref name="current"/> is drawn stronger.</summary>
+    public void SetHits(IReadOnlyList<Hit> hits, int current)
+    {
+        _hits = hits;
+        _currentHit = current;
+        DrawAllMarks();
+    }
+
+    /// <summary>Scrolls a match into view, a third of the way down the window.</summary>
+    public void ShowHit(int index)
+    {
+        if (!_laidOut || index < 0 || index >= _hits.Count)
+        {
+            return;
+        }
+        _currentHit = index;
+        var hit = _hits[index];
+        if (hit.Page >= PageCount)
+        {
+            return;
+        }
+        double top = hit.Rects.Count > 0 ? hit.Rects.Min(r => r.Top) : 0;
+        double left = hit.Rects.Count > 0 ? hit.Rects.Min(r => r.Left) : 0;
+        double y = _tops[hit.Page] + top * _heights[hit.Page] - _scroll.ViewportHeight / 3;
+        double x = PageLeft(hit.Page) + left * _widths[hit.Page] - _scroll.ViewportWidth / 3;
+        _target = Math.Clamp(y, 0, Math.Max(0, _canvas.Height - _scroll.ViewportHeight));
+        _scroll.ChangeView(_canvas.Width > _scroll.ViewportWidth ? Math.Max(0, x) : null, _target, null, disableAnimation: true);
+        DrawAllMarks();
+    }
+
+    private void DrawAllMarks()
+    {
+        foreach (var (index, slot) in _slots)
+        {
+            DrawMarks(index, slot);
+        }
+    }
+
+    private void DrawMarks(int index, Slot slot)
+    {
+        slot.Marks.Children.Clear();
+        // The page inside its 1-pixel outline.
+        double width = Math.Max(1, _widths[index] - 2), height = Math.Max(1, _heights[index] - 2);
+        var accent = App.Current.Accent.Current;
+        for (int i = 0; i < _hits.Count; i++)
+        {
+            if (_hits[i].Page == index)
+            {
+                AddRects(slot.Marks, _hits[i].Rects, width, height, accent, i == _currentHit ? 0.45 : 0.25, outline: i == _currentHit);
+            }
+        }
+        if (_selectionPage == index && _selection is { } selection)
+        {
+            AddRects(slot.Marks, selection.Rects, width, height, accent, 0.35);
+        }
+    }
+
+    private static void AddRects(Canvas canvas, IEnumerable<TextRect> rects, double width, double height, Windows.UI.Color accent, double opacity, bool outline = false)
+    {
+        foreach (var r in rects)
+        {
+            // The accent marks matches and selection (standard 3.3), translucent so the text shows through.
+            var mark = new Rectangle
+            {
+                Width = Math.Max(1, (r.Right - r.Left) * width),
+                Height = Math.Max(1, (r.Bottom - r.Top) * height),
+                Fill = new SolidColorBrush(accent) { Opacity = opacity },
+                // The current match also has a solid outline, so it stands out among the others.
+                Stroke = outline ? new SolidColorBrush(accent) : null,
+                StrokeThickness = outline ? 2 : 0,
+            };
+            Canvas.SetLeft(mark, r.Left * width);
+            Canvas.SetTop(mark, r.Top * height);
+            canvas.Children.Add(mark);
+        }
+    }
+
+    /// <summary>The page under a point on the canvas, and the point as fractions of that page.</summary>
+    private (int Page, Point Fraction)? PagePointAt(Point point, int? onlyPage = null)
+    {
+        if (!_laidOut)
+        {
+            return null;
+        }
+        int page = onlyPage ?? PageAt(point.Y);
+        double left = PageLeft(page) + 1, top = _tops[page] + 1;
+        double width = Math.Max(1, _widths[page] - 2), height = Math.Max(1, _heights[page] - 2);
+        double fx = (point.X - left) / width, fy = (point.Y - top) / height;
+        if (onlyPage is null && (fx < 0 || fx > 1 || fy < 0 || fy > 1))
+        {
+            return null;
+        }
+        return (page, new Point(Math.Clamp(fx, 0, 1), Math.Clamp(fy, 0, 1)));
+    }
+
+    private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(_canvas);
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch || !point.Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+        if (PagePointAt(point.Position) is { } at)
+        {
+            _anchor = (at.Page, at.Fraction);
+            _dragTo = at.Fraction;
+            _dragged = false;
+            _canvas.CapturePointer(e.Pointer);
+            _scroll.Focus(FocusState.Pointer);
+        }
+    }
+
+    private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        var position = e.GetCurrentPoint(_canvas).Position;
+        if (_anchor is not { } anchor)
+        {
+            // An I-beam over pages, where text can be selected.
+            ProtectedCursor = InputSystemCursor.Create(PagePointAt(position) is null ? InputSystemCursorShape.Arrow : InputSystemCursorShape.IBeam);
+            return;
+        }
+        // A selection stays on the page it started on.
+        if (PagePointAt(position, anchor.Page) is not { } at)
+        {
+            return;
+        }
+        if (!_dragged && Math.Abs(at.Fraction.X - anchor.From.X) * _widths[anchor.Page] < 3
+            && Math.Abs(at.Fraction.Y - anchor.From.Y) * _heights[anchor.Page] < 3)
+        {
+            return;
+        }
+        _dragged = true;
+        _dragTo = at.Fraction;
+        _ = SelectAsync(anchor.Page, anchor.From, _dragTo, byWord: false);
+    }
+
+    private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (_anchor is null)
+        {
+            return;
+        }
+        _canvas.ReleasePointerCapture(e.Pointer);
+        if (!_dragged)
+        {
+            ClearSelection();
+        }
+        _anchor = null;
+    }
+
+    private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (PagePointAt(e.GetPosition(_canvas)) is { } at)
+        {
+            _ = SelectAsync(at.Page, at.Fraction, at.Fraction, byWord: true);
+        }
+    }
+
+    /// <summary>Asks the core for the text between two points; while one request runs, only the latest drag position follows it.</summary>
+    private async Task SelectAsync(int page, Point from, Point to, bool byWord)
+    {
+        if (_selecting)
+        {
+            _selectAgain = true;
+            return;
+        }
+        _selecting = true;
+        try
+        {
+            do
+            {
+                _selectAgain = false;
+                var (f, t) = (from, _dragged && !byWord ? _dragTo : to);
+                Selection selection;
+                try
+                {
+                    selection = await Task.Run(() => _core.SelectText(_book.BookId, (uint)page, (float)f.X, (float)f.Y, (float)t.X, (float)t.Y, byWord));
+                }
+                catch (FolioCoreException ex)
+                {
+                    AppLog.Write($"Text could not be selected on page {page + 1} of {_book.Path}: {ex.Message}");
+                    return;
+                }
+                if (_closed)
+                {
+                    return;
+                }
+                int previous = _selectionPage;
+                _selectionPage = page;
+                _selection = selection;
+                Redraw(previous);
+                Redraw(page);
+                SelectionChanged?.Invoke();
+            }
+            while (_selectAgain);
+        }
+        finally
+        {
+            _selecting = false;
+        }
+    }
+
+    private void Redraw(int page)
+    {
+        if (_slots.TryGetValue(page, out var slot))
+        {
+            DrawMarks(page, slot);
+        }
+    }
+
+    public void ClearSelection()
+    {
+        if (_selection is null)
+        {
+            return;
+        }
+        int page = _selectionPage;
+        _selection = null;
+        _selectionPage = -1;
+        Redraw(page);
+        SelectionChanged?.Invoke();
+    }
+
+    /// <summary>Puts the selected text on the clipboard. False when nothing is selected.</summary>
+    public bool CopySelection()
+    {
+        if (_selection is not { Text.Length: > 0 } selection)
+        {
+            return false;
+        }
+        var package = new DataPackage();
+        package.SetText(selection.Text);
+        Clipboard.SetContent(package);
+        return true;
+    }
+
+    private MenuFlyout CopyMenu()
+    {
+        var copy = new MenuFlyoutItem { Text = "Copy", KeyboardAcceleratorTextOverride = "Ctrl+C" };
+        copy.Click += (_, _) => CopySelection();
+        var menu = new MenuFlyout { Items = { copy } };
+        menu.Opening += (_, _) => copy.IsEnabled = HasSelection;
+        return menu;
     }
 
     // ------------------------------------------------------------------
@@ -445,6 +725,7 @@ public sealed partial class PageView : UserControl, IReaderView
     {
         _closed = true;
         App.Current.Theme.Changed -= OnThemeChanged;
+        App.Current.Accent.Changed -= DrawAllMarks;
         _slots.Clear();
         _canvas.Children.Clear();
     }

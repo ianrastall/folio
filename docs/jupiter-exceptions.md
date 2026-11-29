@@ -1,6 +1,6 @@
 # Jupiter conformance and exceptions
 
-29 November 2026. Folio 0.2.0 follows Jupiter style standard 1.1 and the WinUI 3 / Rust core stack reference. The style check runs as an error on every build and reports no violations. Departures are listed here with their reasons.
+29 November 2026. Folio 0.3.0 follows Jupiter style standard 1.1 and the WinUI 3 / Rust core stack reference. The style check runs as an error on every build and reports no violations. Departures are listed here with their reasons.
 
 ## Architecture
 
@@ -21,6 +21,10 @@
 **Reading content palette and typography (sections 3.4 and 4).** EPUB text is content. Its colors are taken at run time from the Jupiter tokens: window color for the page, primary text, the selection tint, and the accent text shade WinUI uses for links. In a contrast theme it uses the system colors instead. Those colors are applied over the book's own CSS. The text size is user-adjustable from 12 to 36 px, default 16 with line height 26, as section 4 sets for reading views. The Serif and Sans serif font choices name font families in the reader stylesheet (C#), not in XAML. PDF pages are drawn as printed, white paper included. The placeholder before a page is drawn uses the surface brush with a separator outline.
 
 **Shortcuts without KeyboardAccelerators.** Menu items show their shortcuts with `KeyboardAcceleratorTextOverride`, and one handler in the main window carries them out. A focused WebView2 swallows keys before XAML sees them, so the reader page forwards keys to that same handler. Every shortcut works the same wherever the focus is. Page keys are not taken while the Contents pane or a menu has focus.
+
+**Enter in the Find box starts a search (standard section 9).** A search can take a few seconds on a long book, which the rule against Enter starting expensive work would forbid. Here it is the purpose of the field. The search runs page by page in the background and changes nothing. Matches appear as they are found, with determinate progress in the pane and a summary in the status bar. The next search, hiding the pane or closing the book stops it.
+
+**Search matches and text selection use the accent (section 3.3).** They are drawn as translucent accent rectangles over the page, the current match with a solid accent outline, as selection indicators on content. The page itself stays white paper.
 
 **Full screen hides the menu bar, the Contents pane and the status bar** and shows the book alone. F11 or Escape returns. Every command stays available from its shortcut.
 

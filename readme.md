@@ -4,7 +4,7 @@ A Windows reader for PDF and EPUB books. Part of Jupiter.
 
 Folio opens both formats in one window and remembers your place in every book.
 
-- **PDF**: pages in one continuous column, drawn by PDFium at the display's pixel density. Fit width, fit page or a zoom from 25% to 800%, go to a page, and the book's outline in the Contents pane.
+- **PDF**: pages in one continuous column, drawn by PDFium at the display's pixel density. Fit width, fit page or a zoom from 25% to 800%, go to a page, and the book's outline in the Contents pane. Search the whole book (Ctrl+F) with matches listed and highlighted, and select text to copy: drag across a page, or double-click a word.
 - **EPUB** (2 and 3): text laid out as pages, two side by side when the window is wide enough. It follows the app's dark or light theme, with your choice of text size and font. The book's table of contents is in the Contents pane, and links inside the book work.
 - **DRM**: Folio does not remove DRM. For a protected book it names the scheme (Adobe, Readium LCP, Apple) and the app that opens it, and offers Windows' Open with dialog.
 - **Library**: the recent books list shows how far you have read; your place is kept even after you clear the list. A moved or renamed book keeps its place too.
@@ -30,6 +30,8 @@ Your library, reading positions and settings live in `%LOCALAPPDATA%\folio`. Upg
 | Ctrl++ / Ctrl+- / Ctrl+0 | Zoom in, zoom out, actual size (EPUB: text size) |
 | Ctrl+1 / Ctrl+2 | Fit width, fit page (PDF) |
 | Ctrl+B | Show or hide the Contents pane |
+| Ctrl+F, F3 / Shift+F3 | Find in the book (PDF); next or previous match |
+| Ctrl+C | Copy the selected text |
 | Ctrl+O, Ctrl+W | Open a book, close the book |
 | F11 | Full screen (Escape leaves it) |
 | Ctrl+, | Settings |

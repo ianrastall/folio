@@ -48,6 +48,11 @@ try
     var page = core.RenderPage(pdf.BookId, 0, 306, 396);
     Check(page.Width == 306 && page.Height == 396 && page.Pixels.Length == 306 * 396 * 4, "PDF page renders at the asked size");
     Check(page.Pixels[0] == 255 && page.Pixels[3] == 255, "PDF page is opaque white paper");
+    var hits = core.SearchPage(pdf.BookId, 0, "lamp", matchCase: false, wholeWord: true);
+    Check(hits.Count == 3 && hits[0].Rects.Count == 1 && hits[0].Context.Contains("lamp on the desk"), "PDF search finds matches with places and context");
+    var r = hits[0].Rects[0];
+    var word = core.SelectText(pdf.BookId, 0, r.Left + 0.01f, (r.Top + r.Bottom) / 2, r.Left + 0.01f, (r.Top + r.Bottom) / 2, byWord: true);
+    Check(word.Text == "lamp", "a double-click selects the word");
     try
     {
         core.RenderPage(pdf.BookId, 9, 10, 10);
