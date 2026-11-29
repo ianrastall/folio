@@ -1,0 +1,180 @@
+// Messages between the WinUI shell and the Rust core (core/ffi).
+//
+// Evolution rules: never reuse a field number; reserve removed fields and
+// names. Unknown fields are ignored on both sides. An unknown enum value is
+// treated as the zero (UNSPECIFIED) value. Every request carries a request ID
+// and every response echoes it.
+//
+// Page bitmaps do not travel in these messages; folio_render_page returns
+// them through a dedicated bitmap handle (see core/ffi/src/lib.rs).
+
+syntax = "proto3";
+
+package jupiter.folio.v1;
+
+option csharp_namespace = "Jupiter.Folio.Interop.Messages";
+
+message CoreConfig {
+  // Where library.json lives. Empty selects %LOCALAPPDATA%\folio.
+  string data_dir = 1;
+  // pdfium.dll by absolute path. Empty selects the copy beside the core DLL.
+  string pdfium_path = 2;
+}
+
+message Request {
+  uint64 request_id = 1;
+  oneof command {
+    OpenBook open_book = 2;
+    CloseBook close_book = 3;
+    ReadResource read_resource = 4;
+    SavePosition save_position = 5;
+    RecentBooks recent_books = 6;
+    ClearRecent clear_recent = 7;
+  }
+}
+
+// Opens a PDF or EPUB, records it as recently opened and returns its
+// structure with the saved reading position.
+message OpenBook {
+  string path = 1;
+}
+
+message CloseBook {
+  uint64 book_id = 1;
+}
+
+// EPUB only: one file from the book's archive, by its path inside the archive.
+message ReadResource {
+  uint64 book_id = 1;
+  string path = 2;
+}
+
+message SavePosition {
+  uint64 book_id = 1;
+  Position position = 2;
+}
+
+message RecentBooks {
+  // Zero selects 20.
+  uint32 limit = 1;
+}
+
+// Empties the recent list. Saved positions are kept.
+message ClearRecent {}
+
+enum BookFormat {
+  BOOK_FORMAT_UNSPECIFIED = 0;
+  BOOK_FORMAT_PDF = 1;
+  BOOK_FORMAT_EPUB = 2;
+}
+
+message Position {
+  // PDF: the page index. EPUB: the spine index.
+  uint32 index = 1;
+  // How far into that page or spine item the view starts, 0 to 1.
+  double fraction = 2;
+  // How far through the whole book the reader is, 0 to 1, for the recent list.
+  double progress = 3;
+  // PDF only: 0 fits the width, -1 fits the page, otherwise a scale (1 = 100%).
+  double zoom = 4;
+}
+
+// A page size in points (1/72 inch), with the page's rotation applied.
+message PageSize {
+  float width = 1;
+  float height = 2;
+}
+
+message SpineItem {
+  // Path inside the archive.
+  string path = 1;
+  // Uncompressed size in bytes, used to weigh progress through the book.
+  uint64 size = 2;
+}
+
+message TocEntry {
+  string title = 1;
+  // 0 for top-level entries.
+  uint32 depth = 2;
+  // False when the entry is only a heading for the entries below it.
+  bool has_target = 3;
+  // PDF: the page index. EPUB: the spine index.
+  uint32 index = 4;
+  // EPUB: the element ID within that spine item, or empty.
+  string fragment = 5;
+}
+
+message BookInfo {
+  uint64 book_id = 1;
+  BookFormat format = 2;
+  string path = 3;
+  string title = 4;
+  // Comma-separated; empty when the book names no author.
+  string authors = 5;
+  // PDF: every page's size.
+  repeated PageSize pages = 6;
+  // EPUB: the reading order.
+  repeated SpineItem spine = 7;
+  repeated TocEntry toc = 8;
+  bool has_position = 9;
+  Position position = 10;
+  // EPUB: the book's language tag, or empty.
+  string language = 11;
+  // EPUB: true when pages progress right to left.
+  bool right_to_left = 12;
+}
+
+message Resource {
+  string media_type = 1;
+  bytes data = 2;
+}
+
+message RecentBook {
+  string path = 1;
+  string title = 2;
+  string authors = 3;
+  BookFormat format = 4;
+  double progress = 5;
+  // Seconds since the Unix epoch.
+  int64 last_opened = 6;
+  // False when the file is no longer at its path.
+  bool exists = 7;
+}
+
+message RecentList {
+  repeated RecentBook books = 1;
+  // Set when the library file could not be read or written; positions are
+  // then not being saved.
+  string problem = 2;
+}
+
+enum ErrorKind {
+  ERROR_KIND_UNSPECIFIED = 0;
+  ERROR_KIND_INVALID_ARGUMENT = 1;
+  ERROR_KIND_UNKNOWN_COMMAND = 2;
+  ERROR_KIND_NOT_FOUND = 3;
+  ERROR_KIND_IO = 4;
+  ERROR_KIND_UNSUPPORTED = 5;
+  ERROR_KIND_DAMAGED = 6;
+  ERROR_KIND_PASSWORD = 7;
+  ERROR_KIND_ENGINE = 8;
+  ERROR_KIND_INTERNAL = 9;
+}
+
+message Error {
+  ErrorKind kind = 1;
+  string message = 2;
+}
+
+message Empty {}
+
+message Response {
+  uint64 request_id = 1;
+  oneof result {
+    Error error = 2;
+    Empty done = 3;
+    BookInfo book = 4;
+    Resource resource = 5;
+    RecentList recent = 6;
+  }
+}

@@ -1,0 +1,163 @@
+using Google.Protobuf;
+using Jupiter.Folio.Interop.Messages;
+
+namespace Jupiter.Folio.Interop;
+
+/// <summary>A failure of the boundary itself: the core could not be loaded or stopped answering.</summary>
+public class FolioCoreException(string message) : Exception(message);
+
+/// <summary>An expected failure reported by the core, such as a damaged or unsupported book.</summary>
+public sealed class FolioBookException(string message, ErrorKind kind) : FolioCoreException(message)
+{
+    public ErrorKind Kind { get; } = kind;
+}
+
+/// <summary>A rendered PDF page: BGRA, premultiplied and opaque, rows packed top to bottom.</summary>
+public sealed record RenderedPage(int Width, int Height, byte[] Pixels);
+
+/// <summary>
+/// Typed access to the Rust core. Every method may be called from any thread
+/// and does its work on the calling thread, so the UI calls them through Task.Run.
+/// </summary>
+public sealed class FolioCore : IDisposable
+{
+    private readonly CoreSafeHandle _handle;
+    private long _nextRequestId;
+
+    private FolioCore(CoreSafeHandle handle) => _handle = handle;
+
+    /// <summary>Loads the native core and checks its ABI version.</summary>
+    /// <param name="dataDirectory">Where library.json lives; null selects %LOCALAPPDATA%\folio.</param>
+    /// <param name="pdfiumPath">pdfium.dll; null selects the copy beside the application.</param>
+    public static unsafe FolioCore Create(string? dataDirectory, string? pdfiumPath)
+    {
+        uint version;
+        try
+        {
+            version = NativeMethods.folio_abi_version();
+        }
+        catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+        {
+            throw new FolioCoreException($"The Folio core (folio_ffi.dll) could not be loaded: {e.Message}");
+        }
+        if (version != NativeMethods.AbiVersion)
+        {
+            throw new FolioCoreException($"The Folio core has ABI version {version}; this app needs {NativeMethods.AbiVersion}.");
+        }
+        byte[] config = new CoreConfig { DataDir = dataDirectory ?? "", PdfiumPath = pdfiumPath ?? "" }.ToByteArray();
+        NativeStatus status;
+        CoreSafeHandle core;
+        ResultSafeHandle error;
+        fixed (byte* ptr = config)
+        {
+            status = NativeMethods.folio_create(ptr, (nuint)config.Length, out core, out error);
+        }
+        using (error)
+        {
+            if (status == NativeStatus.Ok && !core.IsInvalid)
+            {
+                return new FolioCore(core);
+            }
+            core.Dispose();
+            if (!error.IsInvalid && Response.Parser.ParseFrom(error.CopyBytes()).Error is { } e)
+            {
+                throw new FolioBookException(e.Message, e.Kind);
+            }
+            throw new FolioCoreException($"The Folio core could not start ({status}).");
+        }
+    }
+
+    public BookInfo OpenBook(string path) => Call(new Request { OpenBook = new OpenBook { Path = path } }).Book;
+
+    public void CloseBook(ulong bookId) => Call(new Request { CloseBook = new CloseBook { BookId = bookId } });
+
+    public Resource ReadResource(ulong bookId, string path) =>
+        Call(new Request { ReadResource = new ReadResource { BookId = bookId, Path = path } }).Resource;
+
+    public void SavePosition(ulong bookId, Position position) =>
+        Call(new Request { SavePosition = new SavePosition { BookId = bookId, Position = position } });
+
+    public RecentList RecentBooks(uint limit = 0) => Call(new Request { RecentBooks = new RecentBooks { Limit = limit } }).Recent;
+
+    public void ClearRecent() => Call(new Request { ClearRecent = new ClearRecent() });
+
+    public unsafe RenderedPage RenderPage(ulong bookId, uint page, uint width, uint height)
+    {
+        NativeStatus status;
+        BitmapSafeHandle bitmap;
+        ResultSafeHandle error;
+        try
+        {
+            status = NativeMethods.folio_render_page(_handle, bookId, page, width, height, out bitmap, out error);
+        }
+        catch (ObjectDisposedException)
+        {
+            throw new FolioCoreException("The Folio core has been closed.");
+        }
+        using (bitmap)
+        using (error)
+        {
+            ThrowIfFailed(status);
+            if (bitmap.IsInvalid)
+            {
+                var response = error.IsInvalid ? null : Response.Parser.ParseFrom(error.CopyBytes());
+                throw new FolioBookException(response?.Error?.Message ?? "The page could not be drawn.", response?.Error?.Kind ?? ErrorKind.Internal);
+            }
+            ThrowIfFailed(NativeMethods.folio_bitmap_data(bitmap, out byte* pixels, out nuint length, out uint w, out uint h, out uint stride));
+            if (stride != w * 4 || length != (nuint)stride * h || length > int.MaxValue)
+            {
+                throw new FolioCoreException("The Folio core returned a page in an unexpected layout.");
+            }
+            return new RenderedPage((int)w, (int)h, new ReadOnlySpan<byte>(pixels, (int)length).ToArray());
+        }
+    }
+
+    private unsafe Response Call(Request request)
+    {
+        request.RequestId = (ulong)Interlocked.Increment(ref _nextRequestId);
+        byte[] bytes = request.ToByteArray();
+        NativeStatus status;
+        ResultSafeHandle result;
+        try
+        {
+            fixed (byte* ptr = bytes)
+            {
+                status = NativeMethods.folio_call(_handle, ptr, (nuint)bytes.Length, out result);
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+            throw new FolioCoreException("The Folio core has been closed.");
+        }
+        using (result)
+        {
+            ThrowIfFailed(status);
+            var response = Response.Parser.ParseFrom(result.CopyBytes());
+            if (response.RequestId != request.RequestId)
+            {
+                throw new FolioCoreException("The Folio core answered a different request.");
+            }
+            if (response.ResultCase == Response.ResultOneofCase.Error)
+            {
+                throw new FolioBookException(response.Error.Message, response.Error.Kind);
+            }
+            return response;
+        }
+    }
+
+    private static void ThrowIfFailed(NativeStatus status)
+    {
+        switch (status)
+        {
+            case NativeStatus.Ok:
+                return;
+            case NativeStatus.Panic:
+            case NativeStatus.Unusable:
+                throw new FolioCoreException("The Folio core stopped after an internal error. Restart Folio to keep reading.");
+            default:
+                throw new FolioCoreException($"The Folio core refused a request ({status}).");
+        }
+    }
+
+    public void Dispose() => _handle.Dispose();
+}

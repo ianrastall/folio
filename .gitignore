@@ -1,0 +1,18 @@
+# Build output
+/target/
+/dist/
+bin/
+obj/
+.vs/
+*.user
+__pycache__/
+
+# Third-party binaries are fetched by build/fetch-pdfium.ps1, never committed.
+/third_party/pdfium/
+/third_party/*.tgz
+
+# Books never go in the repository; test fixtures are generated.
+*.pdf
+*.epub
+!/tests/fixtures/*.pdf
+!/tests/fixtures/*.epub

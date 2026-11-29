@@ -1,0 +1,17 @@
+[package]
+name = "folio-cli"
+description = "Command line over the Folio core: book details, contents, page rendering and test books."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "folio"
+path = "src/main.rs"
+
+[dependencies]
+folio_core.workspace = true
+clap.workspace = true
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }

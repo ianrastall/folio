@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Jupiter.Folio.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Jupiter.Folio.App"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    Title="Folio">
+
+    <!-- Document workspace (standard section 7): one book fills the content, with the
+         Contents pane on the left. With no book open, the content lists recent books. -->
+    <Grid x:Name="Root" Background="{ThemeResource JupiterWindowBrush}" PreviewKeyDown="OnPreviewKeyDown"
+          AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <MenuBar x:Name="Menu">
+            <MenuBarItem Title="File">
+                <MenuFlyoutItem Text="Open…" Click="OnOpenFile" KeyboardAcceleratorTextOverride="Ctrl+O" />
+                <MenuFlyoutSubItem x:Name="RecentMenu" Text="Open recent" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem x:Name="CloseBookItem" Text="Close book" Click="OnCloseBook" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+W" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="Settings" Click="OnSettings" KeyboardAcceleratorTextOverride="Ctrl+," />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="Exit" Click="OnExit" KeyboardAcceleratorTextOverride="Alt+F4" />
+            </MenuBarItem>
+            <MenuBarItem Title="View">
+                <ToggleMenuFlyoutItem x:Name="ContentsPaneItem" Text="Contents" Click="OnToggleContents" KeyboardAcceleratorTextOverride="Ctrl+B" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem x:Name="ZoomInItem" Text="Zoom in" Click="OnZoomIn" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl++" />
+                <MenuFlyoutItem x:Name="ZoomOutItem" Text="Zoom out" Click="OnZoomOut" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+-" />
+                <MenuFlyoutItem x:Name="ActualSizeItem" Text="Actual size" Click="OnActualSize" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+0" />
+                <ToggleMenuFlyoutItem x:Name="FitWidthItem" Text="Fit width" Click="OnFitWidth" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+1" />
+                <ToggleMenuFlyoutItem x:Name="FitPageItem" Text="Fit page" Click="OnFitPage" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+2" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="Full screen" Click="OnFullScreen" KeyboardAcceleratorTextOverride="F11" />
+            </MenuBarItem>
+            <MenuBarItem Title="Book">
+                <MenuFlyoutItem x:Name="NextPageItem" Text="Next page" Click="OnNextPage" IsEnabled="False" KeyboardAcceleratorTextOverride="Right" />
+                <MenuFlyoutItem x:Name="PreviousPageItem" Text="Previous page" Click="OnPreviousPage" IsEnabled="False" KeyboardAcceleratorTextOverride="Left" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem x:Name="NextChapterItem" Text="Next chapter" Click="OnNextChapter" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+Right" />
+                <MenuFlyoutItem x:Name="PreviousChapterItem" Text="Previous chapter" Click="OnPreviousChapter" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+Left" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem x:Name="StartItem" Text="Beginning of book" Click="OnStart" IsEnabled="False" KeyboardAcceleratorTextOverride="Home" />
+                <MenuFlyoutItem x:Name="EndItem" Text="End of book" Click="OnEnd" IsEnabled="False" KeyboardAcceleratorTextOverride="End" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem x:Name="GoToPageItem" Text="Go to page…" Click="OnGoToPage" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+G" />
+            </MenuBarItem>
+            <MenuBarItem Title="Help">
+                <MenuFlyoutItem Text="Keyboard shortcuts" Click="OnShortcuts" KeyboardAcceleratorTextOverride="F1" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="About Folio" Click="OnAbout" />
+            </MenuBarItem>
+        </MenuBar>
+
+        <Grid x:Name="Workspace" Grid.Row="1" BorderBrush="{ThemeResource JupiterSeparatorBrush}" BorderThickness="0,1,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="ContentsColumn" Width="320" MinWidth="240" />
+                <ColumnDefinition x:Name="SplitterColumn" Width="Auto" />
+                <ColumnDefinition Width="*" MinWidth="400" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Contents pane: the book's table of contents -->
+            <Grid x:Name="ContentsPane" Padding="16" RowSpacing="8" Background="{ThemeResource JupiterSurfaceBrush}"
+                  BorderBrush="{ThemeResource JupiterSeparatorBrush}" BorderThickness="0,0,1,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <TextBlock Text="Contents" Style="{StaticResource JupiterPaneHeadingTextStyle}" />
+                <TreeView x:Name="ContentsTree" Grid.Row="1" SelectionMode="Single" ItemInvoked="OnContentsInvoked"
+                          AutomationProperties.Name="Contents" />
+                <TextBlock x:Name="ContentsEmpty" Grid.Row="1" Style="{StaticResource JupiterBodyTextStyle}" TextWrapping="Wrap"
+                           Text="This book has no table of contents." Visibility="Collapsed" />
+            </Grid>
+
+            <controls:GridSplitter x:Name="ContentsSplitter" Grid.Column="1" Width="8" ResizeBehavior="BasedOnAlignment" ResizeDirection="Columns"
+                                   Background="{ThemeResource JupiterWindowBrush}" AutomationProperties.Name="Resize contents pane" />
+
+            <Grid x:Name="ReaderArea" Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <InfoBar x:Name="Notice" IsOpen="False" IsClosable="True" Margin="16,16,16,0" Visibility="Collapsed" />
+
+                <ContentPresenter x:Name="ReaderHost" Grid.Row="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+
+                <!-- No book open: open one, or pick up a recent one -->
+                <ScrollViewer x:Name="EmptyState" Grid.Row="1">
+                    <StackPanel Padding="24" MaxWidth="640" HorizontalAlignment="Left" Spacing="8">
+                        <TextBlock Text="No book open" Style="{StaticResource JupiterPageHeadingTextStyle}" />
+                        <TextBlock Text="Open a PDF or EPUB file, or drop one on this window." Style="{StaticResource JupiterBodyTextStyle}" TextWrapping="Wrap" />
+                        <Button x:Name="EmptyOpenButton" Content="Open…" Style="{StaticResource AccentButtonStyle}" Click="OnOpenFile" Margin="0,8,0,0" />
+
+                        <TextBlock x:Name="RecentHeading" Text="Recent books" Style="{StaticResource JupiterSectionHeadingTextStyle}" Margin="0,24,0,4" />
+                        <ListView x:Name="RecentList" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnRecentClicked"
+                                  AutomationProperties.Name="Recent books">
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="local:RecentRow">
+                                    <StackPanel Padding="0,8" Spacing="4" ToolTipService.ToolTip="{x:Bind Path}">
+                                        <TextBlock Text="{x:Bind Title}" Style="{StaticResource JupiterBodyTextStyle}" TextWrapping="Wrap" />
+                                        <TextBlock Text="{x:Bind Detail}" Style="{StaticResource JupiterCaptionTextStyle}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                        <TextBlock x:Name="RecentEmpty" Text="Books you open appear here, with your place in each." Style="{StaticResource JupiterCaptionTextStyle}"
+                                   TextWrapping="Wrap" Visibility="Collapsed" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </Grid>
+
+        <!-- Status bar (standard section 6): persistent state only -->
+        <Grid x:Name="StatusBar" Grid.Row="2" MinHeight="{StaticResource JupiterStatusBarHeight}" Padding="{StaticResource JupiterStatusBarPadding}" ColumnSpacing="16"
+              Background="{ThemeResource JupiterSurfaceBrush}" BorderBrush="{ThemeResource JupiterSeparatorBrush}" BorderThickness="0,1,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="StatusText" Style="{StaticResource JupiterCaptionTextStyle}" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+            <TextBlock x:Name="DetailText" Grid.Column="1" Style="{StaticResource JupiterCaptionTextStyle}" VerticalAlignment="Center" />
+        </Grid>
+    </Grid>
+</Window>

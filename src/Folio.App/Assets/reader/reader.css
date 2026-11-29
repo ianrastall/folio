@@ -1,0 +1,28 @@
+/* The reader page that hosts one EPUB content document at a time. The page
+   itself is transparent: the window background shows through. */
+:root {
+  color-scheme: normal;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+#stage {
+  position: absolute;
+  inset: 0;
+}
+
+#page {
+  position: absolute;
+  top: 0;
+  border: 0;
+  background: transparent;
+  visibility: hidden;
+}

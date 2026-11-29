@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Exercises the real C# to Rust boundary: build.ps1 runs it against the generated test books. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Jupiter.Folio.BindingCheck</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Folio.Interop\Folio.Interop.csproj" />
+  </ItemGroup>
+
+  <Import Project="$(RepoRoot)build\native.targets" />
+</Project>

@@ -1,0 +1,52 @@
+# Folio
+
+A Windows reader for PDF and EPUB books. Part of Jupiter.
+
+Folio opens both formats in one window and remembers your place in every book.
+
+- **PDF**: pages in one continuous column, drawn by PDFium at the display's pixel density. Fit width, fit page or a zoom from 25% to 800%, go to a page, and the book's outline in the Contents pane.
+- **EPUB** (2 and 3): text laid out as pages, two side by side when the window is wide enough. It follows the app's dark or light theme, with your choice of text size and font. The book's table of contents is in the Contents pane, and links inside the book work. Books with DRM are not supported.
+- **Library**: the recent books list shows how far you have read; your place is kept even after you clear the list. A moved or renamed book keeps its place too.
+- Folio reopens the last book where you left off. It also appears in Explorer's "Open with" list for `.pdf` and `.epub`, without changing your default apps.
+
+Follows Jupiter style standard 1.1.
+
+## Install
+
+Run `dist\Folio-<version>-win-x64-setup.exe`. It installs for the current user (no administrator rights) under `%LOCALAPPDATA%\Programs\Folio` and adds **Folio** to Start. It needs Windows 11 24H2 or later. EPUB books use the Microsoft Edge WebView2 Runtime, which is part of Windows 11.
+
+Your library, reading positions and settings live in `%LOCALAPPDATA%\folio`. Upgrading and uninstalling leave that folder alone.
+
+## Keyboard
+
+| Keys | Action |
+| --- | --- |
+| Right / Left | Next or previous page |
+| Page Down / Page Up, Space / Shift+Space | Down or up a screen (PDF); next or previous page (EPUB) |
+| Ctrl+Right / Ctrl+Left | Next or previous chapter (PDF outline) or section (EPUB) |
+| Home / End | Beginning or end of the book |
+| Ctrl+G | Go to a page (PDF) |
+| Ctrl++ / Ctrl+- / Ctrl+0 | Zoom in, zoom out, actual size (EPUB: text size) |
+| Ctrl+1 / Ctrl+2 | Fit width, fit page (PDF) |
+| Ctrl+B | Show or hide the Contents pane |
+| Ctrl+O, Ctrl+W | Open a book, close the book |
+| F11 | Full screen (Escape leaves it) |
+| Ctrl+, | Settings |
+
+## Build
+
+Windows 11 x64, .NET SDK 10.0.1xx (`global.json`), Rust 1.99.1 (`rust-toolchain.toml`), Visual Studio 2022+ C++ build tools, Inno Setup 6 and PowerShell 7. The shared [Jupiter.UI](../jupiter-ui/readme.md) must be checked out beside this repository as `jupiter-ui`.
+
+```powershell
+pwsh build/build.ps1
+```
+
+This runs rustfmt, Clippy, the Rust tests (including PDF rendering), the C# binding check, publishes the app and builds `dist\Folio-<version>-win-x64-setup.exe` with a portable zip. PDFium is fetched once into `third_party\pdfium`, checked against a pinned SHA-256.
+
+The `folio` CLI (`cargo run -p folio-cli -- --help`) shows a book's details and contents, draws a PDF page to PNG, and writes the generated test books.
+
+See [HANDOFF.md](HANDOFF.md) for the architecture, data formats and what was tested, and [docs/jupiter-exceptions.md](docs/jupiter-exceptions.md) for departures from the Jupiter defaults.
+
+## License
+
+MIT. PDFium and the other components Folio ships are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); their licenses are installed in the `licenses` folder.

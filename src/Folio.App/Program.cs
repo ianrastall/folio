@@ -1,0 +1,101 @@
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+
+namespace Jupiter.Folio.App;
+
+public static partial class Program
+{
+    // One instance per user session, so two processes never write the same
+    // library. The installer checks the same mutex to ask for Folio to be
+    // closed first.
+    private const string InstanceMutexName = @"Local\Folio.SingleInstance";
+
+    /// <summary>The identity the taskbar groups and pins Folio under; the installer puts it on the Start shortcut.</summary>
+    public const string AppUserModelId = "IanRastall.Folio";
+
+    // Per user, so another account's Folio can never receive this one's paths.
+    private static readonly string PipeName = $"Folio.Open.{WindowsIdentity.GetCurrent().User?.Value ?? "user"}";
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        using var instance = new Mutex(initiallyOwned: true, InstanceMutexName, out bool createdNew);
+        if (!createdNew)
+        {
+            // A second launch (Start, or a book opened from Explorer) hands its
+            // book to the running Folio and leaves.
+            AllowSetForegroundWindow(AnyProcess);
+            SendToRunningInstance(App.Options.OpenPath is { } path ? Path.GetFullPath(path) : "");
+            return 0;
+        }
+
+        Marshal.ThrowExceptionForHR(SetCurrentProcessExplicitAppUserModelID(AppUserModelId));
+        WinRT.ComWrappersSupport.InitializeComWrappers();
+        Application.Start(callback =>
+        {
+            var context = new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread());
+            SynchronizationContext.SetSynchronizationContext(context);
+            _ = new App();
+        });
+        GC.KeepAlive(instance);
+        return 0;
+    }
+
+    private static void SendToRunningInstance(string path)
+    {
+        try
+        {
+            using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
+            pipe.Connect(3000);
+            using var writer = new StreamWriter(pipe);
+            writer.Write(path);
+        }
+        catch (Exception e) when (e is IOException or TimeoutException or UnauthorizedAccessException)
+        {
+            // The running instance is starting or closing; nothing more can be done.
+        }
+    }
+
+    /// <summary>Shows the window, and opens the book, each time a second launch sends one.</summary>
+    internal static void ListenForOpenRequests(MainWindow window)
+    {
+        var dispatcher = window.DispatcherQueue;
+        var thread = new Thread(() =>
+        {
+            while (true)
+            {
+                string text;
+                try
+                {
+                    using var pipe = new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.CurrentUserOnly);
+                    pipe.WaitForConnection();
+                    using var reader = new StreamReader(pipe);
+                    text = reader.ReadToEnd();
+                }
+                catch (IOException)
+                {
+                    continue;
+                }
+                string? path = text.Length > 0 && text.Length < 32_768 ? text : null;
+                if (!dispatcher.TryEnqueue(() => window.ShowAndOpen(path)))
+                {
+                    return;
+                }
+            }
+        })
+        { IsBackground = true, Name = "open-requests" };
+        thread.Start();
+    }
+
+    private const uint AnyProcess = unchecked((uint)-1);
+
+    [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int SetCurrentProcessExplicitAppUserModelID(string appId);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool AllowSetForegroundWindow(uint processId);
+}

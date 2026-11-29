@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Jupiter.Folio.App.SettingsWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:jupiter="using:Jupiter.UI"
+    Title="Settings - Folio">
+
+    <!-- Standard section 11: one scrolling column, changes apply at once. -->
+    <ScrollViewer x:Name="Root" Background="{ThemeResource JupiterWindowBrush}">
+        <StackPanel Padding="24" MaxWidth="640" HorizontalAlignment="Left">
+            <TextBlock Text="Settings" Style="{StaticResource JupiterPageHeadingTextStyle}" />
+
+            <TextBlock Text="Appearance" Style="{StaticResource JupiterSectionHeadingTextStyle}" Margin="0,24,0,12" />
+            <StackPanel Spacing="16">
+                <jupiter:ThemeSetting x:Name="ThemeControl" />
+                <jupiter:AccentColorSetting x:Name="AccentControl" />
+            </StackPanel>
+
+            <TextBlock Text="EPUB books" Style="{StaticResource JupiterSectionHeadingTextStyle}" Margin="0,32,0,12" />
+            <StackPanel Spacing="16">
+                <StackPanel Spacing="4">
+                    <ComboBox x:Name="FontBox" Header="Font" MinWidth="240" SelectionChanged="OnFontChanged" />
+                    <TextBlock Style="{StaticResource JupiterCaptionTextStyle}" TextWrapping="Wrap"
+                               Text="Code and other fixed-width text keeps the book's font." />
+                </StackPanel>
+                <StackPanel Spacing="4">
+                    <ComboBox x:Name="TextSizeBox" Header="Text size" MinWidth="120" SelectionChanged="OnTextSizeChanged" />
+                    <TextBlock Style="{StaticResource JupiterCaptionTextStyle}" TextWrapping="Wrap"
+                               Text="Also set with View &gt; Zoom in and Zoom out while a book is open." />
+                </StackPanel>
+                <ToggleSwitch x:Name="TwoPagesSwitch" Header="Two pages side by side when the window is wide enough" Toggled="OnTwoPagesToggled" />
+            </StackPanel>
+
+            <TextBlock Text="Startup" Style="{StaticResource JupiterSectionHeadingTextStyle}" Margin="0,32,0,12" />
+            <StackPanel Spacing="4">
+                <ToggleSwitch x:Name="ReopenSwitch" Header="Reopen the last book" Toggled="OnReopenToggled" />
+                <TextBlock Style="{StaticResource JupiterCaptionTextStyle}" TextWrapping="Wrap"
+                           Text="When Folio starts, the book that was open when it closed opens at the same place." />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

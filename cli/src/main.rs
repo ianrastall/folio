@@ -1,0 +1,169 @@
+//! `folio`: the Folio core from the command line, for checking books and
+//! the PDF engine without the app.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+use folio_core::{Core, Format, fixtures};
+
+#[derive(Parser)]
+#[command(name = "folio", version, about = "Reads PDF and EPUB books with the Folio core.")]
+struct Cli {
+    /// pdfium.dll to use; by default the one beside this program.
+    #[arg(long, global = true)]
+    pdfium: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Shows a book's title, authors, format and size.
+    Info { book: PathBuf },
+    /// Lists a book's table of contents.
+    Contents { book: PathBuf },
+    /// Draws a PDF page to a PNG file.
+    Render {
+        book: PathBuf,
+        /// Page number, from 1.
+        page: u32,
+        out: PathBuf,
+        /// Width in pixels; the height follows the page's shape.
+        #[arg(long, default_value_t = 1000)]
+        width: u32,
+    },
+    /// Writes the generated test books into a folder.
+    Fixtures { folder: PathBuf },
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("folio: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<(), String> {
+    let pdfium = cli.pdfium.or_else(folio_core::default_pdfium_path).ok_or("The program folder is unknown.")?;
+    // A throwaway library, so checking books never changes the app's recent list.
+    let scratch = std::env::temp_dir().join(format!("folio-cli-{}", std::process::id()));
+    let core = Core::new(&scratch, &pdfium);
+    let outcome = match cli.command {
+        Command::Info { book } => info(&core, &book),
+        Command::Contents { book } => contents(&core, &book),
+        Command::Render { book, page, out, width } => render(&core, &book, page, &out, width),
+        Command::Fixtures { folder } => write_fixtures(&folder),
+    };
+    let _ = std::fs::remove_dir_all(&scratch);
+    outcome
+}
+
+fn info(core: &Core, book: &Path) -> Result<(), String> {
+    let info = core.open_book(book).map_err(|e| e.message)?;
+    println!("Title:    {}", info.title);
+    println!("Authors:  {}", if info.authors.is_empty() { "(none)" } else { &info.authors });
+    println!("Format:   {}", info.format.name());
+    match info.format {
+        Format::Pdf => println!("Pages:    {}", info.pages.len()),
+        Format::Epub => {
+            println!("Language: {}", info.language);
+            println!(
+                "Spine:    {} documents{}",
+                info.spine.len(),
+                if info.right_to_left { ", right to left" } else { "" }
+            );
+        }
+    }
+    println!("Contents: {} entries", info.toc.len());
+    Ok(())
+}
+
+fn contents(core: &Core, book: &Path) -> Result<(), String> {
+    let info = core.open_book(book).map_err(|e| e.message)?;
+    for entry in &info.toc {
+        let target = match (&entry.target, info.format) {
+            (None, _) => String::new(),
+            (Some((page, _)), Format::Pdf) => format!("  (page {})", page + 1),
+            (Some((index, fragment)), Format::Epub) => {
+                let path = &info.spine[*index as usize].path;
+                if fragment.is_empty() { format!("  ({path})") } else { format!("  ({path}#{fragment})") }
+            }
+        };
+        println!("{}{}{}", "  ".repeat(entry.depth as usize), entry.title, target);
+    }
+    Ok(())
+}
+
+fn render(core: &Core, book: &Path, page: u32, out: &Path, width: u32) -> Result<(), String> {
+    let info = core.open_book(book).map_err(|e| e.message)?;
+    if info.format != Format::Pdf {
+        return Err("Only PDF pages can be rendered.".into());
+    }
+    let index = page.checked_sub(1).ok_or("Pages are numbered from 1.")?;
+    let &(w, h) = info.pages.get(index as usize).ok_or(format!("The PDF has {} pages.", info.pages.len()))?;
+    let height = ((f64::from(width) * f64::from(h) / f64::from(w)).round() as u32).max(1);
+    let bitmap = core.render_page(info.id, index, width, height).map_err(|e| e.message)?;
+    write_png(out, &bitmap).map_err(|e| format!("{} could not be written: {e}", out.display()))?;
+    println!("{} ({} × {})", out.display(), bitmap.width, bitmap.height);
+    Ok(())
+}
+
+fn write_fixtures(folder: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let write = |name: &str, result: std::io::Result<()>| {
+        result.map_err(|e| format!("{name} could not be written: {e}"))?;
+        println!("{}", folder.join(name).display());
+        Ok::<(), String>(())
+    };
+    write("sample.epub", fixtures::write_epub(&folder.join("sample.epub"), fixtures::EpubStyle::Epub3))?;
+    write("sample-epub2.epub", fixtures::write_epub(&folder.join("sample-epub2.epub"), fixtures::EpubStyle::Epub2))?;
+    write("drm.epub", fixtures::write_epub(&folder.join("drm.epub"), fixtures::EpubStyle::Drm))?;
+    write("sample.pdf", fixtures::write_pdf(&folder.join("sample.pdf")))?;
+    write("long.pdf", fixtures::write_long_pdf(&folder.join("long.pdf"), 240))?;
+    Ok(())
+}
+
+/// A minimal PNG writer (8-bit RGBA) for rendered pages.
+fn write_png(path: &Path, bitmap: &folio_core::Bitmap) -> std::io::Result<()> {
+    let mut raw = Vec::with_capacity((bitmap.width as usize * 4 + 1) * bitmap.height as usize);
+    for row in bitmap.pixels.chunks_exact(bitmap.stride as usize) {
+        raw.push(0); // no filter
+        for px in row[..bitmap.width as usize * 4].as_chunks::<4>().0 {
+            raw.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+        }
+    }
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&raw)?;
+    let compressed = encoder.finish()?;
+
+    let mut png = Vec::new();
+    png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    let mut header = Vec::new();
+    header.extend_from_slice(&bitmap.width.to_be_bytes());
+    header.extend_from_slice(&bitmap.height.to_be_bytes());
+    header.extend_from_slice(&[8, 6, 0, 0, 0]);
+    chunk(&mut png, b"IHDR", &header);
+    chunk(&mut png, b"IDAT", &compressed);
+    chunk(&mut png, b"IEND", &[]);
+    std::fs::write(path, png)
+}
+
+fn chunk(png: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    png.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    png.extend_from_slice(kind);
+    png.extend_from_slice(data);
+    let mut crc = 0xFFFF_FFFFu32;
+    for &byte in kind.iter().chain(data) {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 { 0xEDB8_8320 ^ (crc >> 1) } else { crc >> 1 };
+        }
+    }
+    png.extend_from_slice(&(!crc).to_be_bytes());
+}

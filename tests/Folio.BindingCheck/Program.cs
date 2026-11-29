@@ -1,0 +1,110 @@
+// Folio binding check: drives the Rust core through the same managed
+// interop the app uses. Usage: Folio.BindingCheck <folder of test books>
+// (written by `folio fixtures <folder>`). Exits non-zero on the first failure.
+using Jupiter.Folio.Interop;
+using Jupiter.Folio.Interop.Messages;
+
+if (args.Length != 1)
+{
+    Console.Error.WriteLine("Usage: Folio.BindingCheck <folder written by 'folio fixtures'>");
+    return 2;
+}
+string books = args[0];
+string data = Path.Combine(Path.GetTempPath(), $"folio-binding-{Environment.ProcessId}");
+int checks = 0;
+
+void Check(bool condition, string what)
+{
+    checks++;
+    if (!condition)
+    {
+        throw new InvalidOperationException($"Failed: {what}");
+    }
+}
+
+try
+{
+    using var core = FolioCore.Create(data, Path.Combine(AppContext.BaseDirectory, "pdfium.dll"));
+
+    var epub = core.OpenBook(Path.Combine(books, "sample.epub"));
+    Check(epub.Format == BookFormat.Epub && epub.Title == "A Sample Book", "EPUB opens with its title");
+    Check(epub.Spine.Count == 3 && epub.Toc.Count == 3 && epub.Toc[1].Fragment == "section", "EPUB spine and contents");
+    var css = core.ReadResource(epub.BookId, "OEBPS/styles/book.css");
+    Check(css.MediaType == "text/css" && css.Data.Length > 0, "EPUB resource read");
+    try
+    {
+        core.ReadResource(epub.BookId, "OEBPS/absent.png");
+        Check(false, "a missing resource is an error");
+    }
+    catch (FolioBookException e)
+    {
+        Check(e.Kind == ErrorKind.NotFound, "a missing resource is NotFound");
+    }
+    core.SavePosition(epub.BookId, new Position { Index = 1, Fraction = 0.5, Progress = 0.6 });
+    core.CloseBook(epub.BookId);
+
+    var pdf = core.OpenBook(Path.Combine(books, "sample.pdf"));
+    Check(pdf.Format == BookFormat.Pdf && pdf.Pages.Count == 3 && pdf.Toc.Count == 2, "PDF opens with pages and outline");
+    var page = core.RenderPage(pdf.BookId, 0, 306, 396);
+    Check(page.Width == 306 && page.Height == 396 && page.Pixels.Length == 306 * 396 * 4, "PDF page renders at the asked size");
+    Check(page.Pixels[0] == 255 && page.Pixels[3] == 255, "PDF page is opaque white paper");
+    try
+    {
+        core.RenderPage(pdf.BookId, 9, 10, 10);
+        Check(false, "an absent page is an error");
+    }
+    catch (FolioBookException e)
+    {
+        Check(e.Kind == ErrorKind.InvalidArgument, "an absent page is InvalidArgument");
+    }
+    core.CloseBook(pdf.BookId);
+
+    try
+    {
+        core.OpenBook(Path.Combine(books, "drm.epub"));
+        Check(false, "a DRM book is refused");
+    }
+    catch (FolioBookException e)
+    {
+        Check(e.Kind == ErrorKind.Unsupported, "a DRM book is Unsupported");
+    }
+
+    var again = core.OpenBook(Path.Combine(books, "sample.epub"));
+    Check(again.HasPosition && again.Position.Index == 1, "the saved position comes back");
+    var recent = core.RecentBooks();
+    Check(recent.Books.Count == 2 && recent.Problem.Length == 0, "recent list holds both books");
+    core.ClearRecent();
+    Check(core.RecentBooks().Books.Count == 0, "the recent list clears");
+
+    // Many threads at once, as the app's renderer and resource handler do.
+    var work = Enumerable.Range(0, 32).Select(i => Task.Run(() =>
+    {
+        if (i % 2 == 0)
+        {
+            core.ReadResource(again.BookId, "OEBPS/images/figure.svg");
+        }
+        else
+        {
+            core.RecentBooks();
+        }
+    }));
+    Task.WaitAll([.. work]);
+    Check(true, "concurrent calls complete");
+    Console.WriteLine($"Binding check passed: {checks} checks.");
+    return 0;
+}
+catch (Exception e)
+{
+    Console.Error.WriteLine(e.Message);
+    return 1;
+}
+finally
+{
+    try
+    {
+        Directory.Delete(data, recursive: true);
+    }
+    catch (IOException)
+    {
+    }
+}

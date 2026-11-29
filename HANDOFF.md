@@ -1,0 +1,65 @@
+# Folio handoff
+
+Folio 0.1.0, 29 November 2026. Repository `D:/jupiter/folio`, branch `main`.
+
+## Commands
+
+Run everything from the repository root in PowerShell 7.
+
+| What | Command |
+| --- | --- |
+| Release (checks, tests, binding check, publish, installer) | `pwsh build/build.ps1` |
+| Release without checks | `pwsh build/build.ps1 -SkipChecks` |
+| Rust tests with PDF rendering | `$env:FOLIO_TEST_PDFIUM = "$PWD\third_party\pdfium\bin\pdfium.dll"; cargo test --workspace --target-dir target` |
+| Debug app build | `dotnet build src/Folio.App -c Debug` |
+| Run with a scratch data folder | `src\Folio.App\bin\x64\Debug\net10.0-windows10.0.26100.0\win-x64\Folio.exe --data <folder> [book]` |
+| Test books | `cargo run -p folio-cli -- fixtures <folder>` (sample EPUB 3 and 2, a DRM EPUB, a 3-page and a 240-page PDF) |
+| Draw a PDF page | `cargo run -p folio-cli -- --pdfium third_party\pdfium\bin\pdfium.dll render <pdf> <page> out.png` |
+| Window capture for review | `python tests/capture_window.py <pid> out.png --title-contains Folio` |
+| Redraw the icon | `pwsh build/make_icon.ps1` |
+
+Pass `--target-dir target` to Cargo by hand: this machine sets `CARGO_TARGET_DIR` globally, while MSBuild and `build.ps1` use the repository's `target`.
+
+## Toolchains and versions
+
+.NET SDK 10.0.115 (global.json pins 10.0.113, roll forward within the feature band), Rust 1.99.1, Windows App SDK 2.5.1, Windows SDK build tools 10.0.28000.2705, Google.Protobuf 3.36.2, Grpc.Tools 2.84.0, CommunityToolkit.WinUI.Controls.Sizers 8.2.251219, Inno Setup 6. Rust crates are pinned in `Cargo.lock`; NuGet packages centrally in `Directory.Packages.props` with lock files. PDFium is pdfium-binaries chromium/8076: the archive and the DLL are both SHA-256 pinned in `build/fetch-pdfium.ps1`, and it is never committed.
+
+The minimum OS is Windows 11 24H2 (10.0.26100). The Windows App SDK sets the upgrade schedule; its 2.0 family is supported to April 2027. Upgrade owner: Ian.
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `core/domain` | `folio_core`: `Core` (open books, command layer), `library` (library.json), `epub`, `pdf` (PDFium binding), `fixtures` |
+| `core/ffi` | `folio_ffi.dll`: the C ABI, version 1; contract at the top of `src/lib.rs` |
+| `cli` | `folio` command line |
+| `proto/folio.proto` | Messages between shell and core |
+| `src/Folio.Interop` | `FolioCore`: typed managed access, SafeHandles |
+| `src/Folio.App` | WinUI shell: `MainWindow`, `PdfView`, `EpubView`, `SettingsWindow`, `Assets/reader` (the EPUB reader page, embedded) |
+| `tests/Folio.BindingCheck` | C# boundary checks, run by `build.ps1` |
+| `build` | `build.ps1`, `installer.iss`, `native.targets`, `fetch-pdfium.ps1`, `make_icon.ps1` |
+
+## How it works
+
+- **Ownership.** Rust owns the library and positions (`library.json`), EPUB parsing and resource reads, and PDF access and rendering. The shell owns presentation: window layout, settings (`ui.json`), the EPUB page layout in WebView2, and the PDF page canvas.
+- **PDF view.** A ScrollViewer over a Canvas. Only pages within two of the view have elements. Each is rendered by the core on a worker thread at the display's pixel density, nearest page first, and re-rendered on a zoom change; at most 48 megapixels per page. A scroll asked for before the canvas extent has grown is kept as a target until it lands, so restoring a position cannot be lost to layout timing.
+- **EPUB view.** WebView2 with its user data in `%LOCALAPPDATA%\folio\WebView2`. `https://folio.example/reader/*` serves the embedded reader page, and `https://folio.example/book/<n>/<path>` serves book files from the core. Everything else gets 403. The reader page shows one spine item at a time in a frame sandboxed without scripts, lays it out with CSS columns, and reports `{index, page, pageCount, fraction}`. Keys pressed in the book are forwarded to the main window's single shortcut handler. XHTML that is not well-formed XML is reloaded as HTML (`?as=html`).
+- **Positions** are `{index, fraction, progress, zoom}`. They are saved 1.5 s after the reader stops moving, and when a book closes or the app exits.
+- **Single instance.** A per-user mutex `Folio.SingleInstance`, also checked by the installer. A second launch passes its book through the named pipe `Folio.Open.<user SID>`.
+
+## Data
+
+`%LOCALAPPDATA%\folio`: `library.json` (format version 1, written through a temporary file and an atomic rename; a damaged or newer file is left untouched and positions are not saved), `ui.json`, `folio.log`, `WebView2\`. Install, upgrade and uninstall never touch this folder.
+
+## Deployment
+
+Unpackaged, self-contained (.NET and Windows App SDK bundled), ReadyToRun, x64 only. Inno Setup, per user, AppId `{3E9B6A51-0C47-4C9E-9F2B-6A8D1E54F0C7}`, AppUserModelID `IanRastall.Folio`. It adds an "Open with" registration (ProgID `Folio.Book`) for `.pdf` and `.epub` without changing defaults. Not code-signed.
+
+## Known limitations and possible next work
+
+- No PDF text selection or search, and no EPUB search.
+- Password-protected PDFs are refused; right-to-left page progression and vertical writing are not handled; fixed-layout EPUBs are shown reflowed; obfuscated fonts fall back to other fonts.
+- The Contents tree selects the current entry but does not scroll it into view.
+- No bookmarks or highlights.
+
+See [docs/validation.md](docs/validation.md) for exactly what was tested.
