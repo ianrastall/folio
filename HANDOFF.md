@@ -1,6 +1,6 @@
 # Folio handoff
 
-Folio 0.3.0, 29 November 2026. Repository `D:/jupiter/folio`, branch `main`.
+Folio 0.4.0, 29 November 2026. Repository `D:/jupiter/folio`, branch `main`.
 
 ## Commands
 
@@ -44,7 +44,9 @@ The minimum OS is Windows 11 24H2 (10.0.26100). The Windows App SDK sets the upg
 - **Two kinds of book.** Every format becomes a reflowable book (a spine of XHTML documents and the files they refer to, read through `book::Resources`) or a paged book (fixed pages of known sizes, drawn through `book::Pages`). The shell picks its view by `BookInfo.layout` and takes the format list (names, extensions) from `ListFormats`. It never branches on a format. Adding a format means a `Format` variant, an entry in `formats::FORMATS`, detection in `formats::detect` when the extension is not enough, and an adapter in `formats::load`. Reflowable adapters can build their XHTML in memory and implement `Resources` over it.
 - **Formats in the library** are stored by stable key (`"epub"`, `"pdf"`), as strings, so a library written by a newer Folio with more formats still loads.
 - **DRM.** `drm.rs` recognises Adobe (rights.xml or an EBX_HANDLER PDF), Readium LCP (license.lcpl), Apple (sinf.xml) and other encrypted content, and returns `ErrorKind::Drm` with the scheme and the app that opens it. The shell shows that in an InfoBar with "Open with another app…" (`SHOpenWithDialog`, on its own thread). Folio does not remove DRM.
-- **Search and selection (paged books).** `book::Pages` has `search` and `select`, with empty defaults for formats without a text layer. PDF implements them with PDFium's text API (`pdf.rs`, `TextLayer`). Positions cross the boundary as fractions of the displayed page, converted through `FPDF_PageToDevice` and `FPDF_DeviceToPage` on a virtual device at 64 units per point, so they hold at any zoom. The shell searches one page per `SearchPage` call on a worker thread, so pages still render in between. Matches stream into the Search pane, and a new search or closing the book stops the old one. Matches and the selection are drawn as translucent accent rectangles in each page's overlay. A selection stays on the page where it started.
+- **Formats added in 0.4.0** live in `core/domain/src/formats/`. `memory.rs` is an in-memory reflowable book: generated XHTML documents, a stylesheet (`folio.css`) and images, optionally backed by the book's own folder (plain names only, never outside it). `plain.rs` handles text: decoding (BOM, UTF-8, chardetng guess), Gutenberg header and footer, paragraphs, verse, and chapter headings. Lines in capitals count only when a book has no named headings. `web.rs` handles HTML (served from its folder) and Markdown (pulldown-cmark, heading anchors). `fb2.rs` turns FB2 XML into XHTML documents, maps note ids to documents, and decodes base64 images. `comic.rs` reads ZIP and TAR pages lazily and 7z and RAR (sevenz-rust2, unrar) into memory, sorts pages naturally, and decodes and scales them with the `image` crate.
+- **Detection**: content first (`%PDF`, ZIP packages classified as EPUB, LCP, zipped FB2 or comic, 7z/RAR/TAR magic, `<FictionBook`), then extension, then HTML by its doctype.
+- **Search and selection (paged books). `book::Pages` has `search` and `select`, with empty defaults for formats without a text layer. PDF implements them with PDFium's text API (`pdf.rs`, `TextLayer`). Positions cross the boundary as fractions of the displayed page, converted through `FPDF_PageToDevice` and `FPDF_DeviceToPage` on a virtual device at 64 units per point, so they hold at any zoom. The shell searches one page per `SearchPage` call on a worker thread, so pages still render in between. Matches stream into the Search pane, and a new search or closing the book stops the old one. Matches and the selection are drawn as translucent accent rectangles in each page's overlay. A selection stays on the page where it started.
 - **PDFium is process-wide.** One engine per process, shared by every `Core`, and book ids are unique across the process, because PDFium keeps global state.
 
 - **Ownership.** Rust owns the library and positions (`library.json`), EPUB parsing and resource reads, and PDF access and rendering. The shell owns presentation: window layout, settings (`ui.json`), the EPUB page layout in WebView2, and the PDF page canvas.
@@ -63,7 +65,9 @@ Unpackaged, self-contained (.NET and Windows App SDK bundled), ReadyToRun, x64 o
 
 ## Known limitations and possible next work
 
-- No search in EPUB-style books yet; PDF selection stays within one page, and there is no Select all.
+- No search in reflowable books (EPUB, FB2, text, HTML, Markdown) yet; PDF selection stays within one page, and there is no Select all.
+- Comics: no two-page spreads or right-to-left (manga) order yet; 7z and RAR comics are read into memory (up to 2 GB).
+- Kindle formats (MOBI, AZW3), DjVu, XPS and office documents are planned stages.
 - Password-protected PDFs are refused; right-to-left page progression and vertical writing are not handled; fixed-layout EPUBs are shown reflowed; obfuscated fonts fall back to other fonts.
 - The Contents tree selects the current entry but does not scroll it into view.
 - No bookmarks or highlights.

@@ -1,12 +1,14 @@
 # Jupiter conformance and exceptions
 
-29 November 2026. Folio 0.3.0 follows Jupiter style standard 1.1 and the WinUI 3 / Rust core stack reference. The style check runs as an error on every build and reports no violations. Departures are listed here with their reasons.
+29 November 2026. Folio 0.4.0 follows Jupiter style standard 1.1 and the WinUI 3 / Rust core stack reference. The style check runs as an error on every build and reports no violations. Departures are listed here with their reasons.
 
 ## Architecture
 
 **PDFium for PDF.** Rust owns PDF access: opening, page sizes, the outline, metadata and rendering go through `core/domain/src/pdf.rs`. That module loads `pdfium.dll` (pdfium-binaries chromium/8076, BSD-3-Clause, SHA-256 pinned) at run time from the app folder by absolute path, through a table of function pointers. PDFium is not thread-safe, so every call goes through one mutex. PDFium runs in the app's process: a fault in it ends the process. Reading positions are saved continuously, so a crash loses at most the last 1.5 seconds of movement.
 
 **WebView2 for reflowable layout.** Rust owns book access: for EPUB, the container, the package, the spine, the EPUB 3 navigation document or EPUB 2 NCX, DRM detection and every resource read (`core/domain/src/epub.rs`). Formats added later are converted to the same shape in the core. Laying out XHTML and CSS needs a browser engine, so the shell shows each spine item in a WebView2 (`src/Folio.App/ReflowableView.cs`). The page that drives it, `Assets/reader`, is embedded in the app. Book content runs in a frame sandboxed without scripts, with a `script-src 'none'` policy. Every request is answered by the app: reader files from its resources and book files from the core. Any other address is refused, so a book cannot reach the network. Links to the web open in the default browser. Pagination is presentation, so it lives in the reader page: CSS columns, moved by a transform.
+
+**UnRAR for RAR comics.** RAR is a proprietary format with no complete open decoder. Folio reads CBR files through the `unrar` crate, which compiles RARLAB's freeware UnRAR source into `folio_ffi.dll`; its licence ships in `licenses`. It runs in-process like the other decoders, on files the reader chose to open.
 
 **One position format.** A position is an index (PDF page or EPUB spine item) plus how far into it the view starts. Restoring a position is therefore independent of zoom, text size and window size.
 

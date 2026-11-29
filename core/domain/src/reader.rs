@@ -67,6 +67,7 @@ impl Core {
             id,
             format,
             layout: loaded.content.layout(),
+            searchable: loaded.searchable(format),
             path: path.to_owned(),
             title: loaded.title,
             authors: loaded.authors,
@@ -212,12 +213,12 @@ mod tests {
     #[test]
     fn other_files_are_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notes.txt");
+        let path = dir.path().join("notes.xyz");
         std::fs::write(&path, b"hello").unwrap();
         let core = Core::new(dir.path(), &dir.path().join("absent-pdfium.dll"));
         let error = core.open_book(&path).unwrap_err();
         assert_eq!(error.kind, ErrorKind::Unsupported);
-        assert!(error.message.contains("EPUB and PDF"), "{}", error.message);
+        assert!(error.message.contains("EPUB, PDF"), "{}", error.message);
         assert_eq!(core.open_book(&dir.path().join("absent.pdf")).unwrap_err().kind, ErrorKind::NotFound);
     }
 

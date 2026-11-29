@@ -105,3 +105,10 @@ pub struct Loaded {
     pub toc: Vec<TocEntry>,
     pub content: Content,
 }
+
+impl Loaded {
+    /// Whether the book's text can be searched and selected: PDF so far.
+    pub fn searchable(&self, format: crate::Format) -> bool {
+        format == crate::Format::Pdf
+    }
+}

@@ -82,6 +82,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Format {
     Pdf,
     Epub,
+    Fb2,
+    Text,
+    Html,
+    Markdown,
+    Comic,
 }
 
 impl Format {
@@ -158,6 +163,8 @@ pub struct BookInfo {
     pub id: u64,
     pub format: Format,
     pub layout: Layout,
+    /// Whether text can be searched and selected.
+    pub searchable: bool,
     pub path: PathBuf,
     pub title: String,
     pub authors: String,

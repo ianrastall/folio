@@ -202,6 +202,8 @@ message BookInfo {
   bool right_to_left = 12;
   BookLayout layout = 13;
   string format_name = 14;
+  // Whether the book's text can be searched and selected (PDF so far).
+  bool searchable = 15;
 }
 
 message Resource {

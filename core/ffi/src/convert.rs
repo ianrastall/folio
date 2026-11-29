@@ -51,7 +51,7 @@ pub fn format(format: Option<Format>) -> messages::BookFormat {
     match format {
         Some(Format::Pdf) => messages::BookFormat::Pdf,
         Some(Format::Epub) => messages::BookFormat::Epub,
-        None => messages::BookFormat::Unspecified,
+        Some(_) | None => messages::BookFormat::Unspecified,
     }
 }
 
@@ -86,6 +86,7 @@ pub fn book_to_message(info: &BookInfo) -> messages::BookInfo {
         format: format(Some(info.format)) as i32,
         format_name: info.format.name().to_owned(),
         layout: layout(info.layout) as i32,
+        searchable: info.searchable,
         path: info.path.to_string_lossy().into_owned(),
         title: info.title.clone(),
         authors: info.authors.clone(),

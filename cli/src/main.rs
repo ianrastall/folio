@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use folio_core::{Core, Format, fixtures};
+use folio_core::{Core, Layout, fixtures};
 
 #[derive(Parser)]
 #[command(name = "folio", version, about = "Reads PDF and EPUB books with the Folio core.")]
@@ -69,9 +69,9 @@ fn info(core: &Core, book: &Path) -> Result<(), String> {
     println!("Title:    {}", info.title);
     println!("Authors:  {}", if info.authors.is_empty() { "(none)" } else { &info.authors });
     println!("Format:   {}", info.format.name());
-    match info.format {
-        Format::Pdf => println!("Pages:    {}", info.pages.len()),
-        Format::Epub => {
+    match info.layout {
+        Layout::Paged => println!("Pages:    {}", info.pages.len()),
+        Layout::Reflowable => {
             println!("Language: {}", info.language);
             println!(
                 "Spine:    {} documents{}",
@@ -87,10 +87,10 @@ fn info(core: &Core, book: &Path) -> Result<(), String> {
 fn contents(core: &Core, book: &Path) -> Result<(), String> {
     let info = core.open_book(book).map_err(|e| e.message)?;
     for entry in &info.toc {
-        let target = match (&entry.target, info.format) {
+        let target = match (&entry.target, info.layout) {
             (None, _) => String::new(),
-            (Some((page, _)), Format::Pdf) => format!("  (page {})", page + 1),
-            (Some((index, fragment)), Format::Epub) => {
+            (Some((page, _)), Layout::Paged) => format!("  (page {})", page + 1),
+            (Some((index, fragment)), Layout::Reflowable) => {
                 let path = &info.spine[*index as usize].path;
                 if fragment.is_empty() { format!("  ({path})") } else { format!("  ({path}#{fragment})") }
             }
@@ -102,8 +102,8 @@ fn contents(core: &Core, book: &Path) -> Result<(), String> {
 
 fn render(core: &Core, book: &Path, page: u32, out: &Path, width: u32) -> Result<(), String> {
     let info = core.open_book(book).map_err(|e| e.message)?;
-    if info.format != Format::Pdf {
-        return Err("Only PDF pages can be rendered.".into());
+    if info.layout != Layout::Paged {
+        return Err("Only paged books (PDF, comics) can be rendered.".into());
     }
     let index = page.checked_sub(1).ok_or("Pages are numbered from 1.")?;
     let &(w, h) = info.pages.get(index as usize).ok_or(format!("The PDF has {} pages.", info.pages.len()))?;

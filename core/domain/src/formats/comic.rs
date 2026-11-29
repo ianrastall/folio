@@ -1,0 +1,473 @@
+//! Comic book archives (.cbz, .cb7, .cbt, .cbr: ZIP, 7z, TAR or RAR full of
+//! page images) as paged books. Pages are the images in natural order
+//! ("page2" before "page10"); ComicInfo.xml, when present, gives the title
+//! and writer. ZIP and TAR pages are read from the file when drawn; 7z and
+//! RAR archives, which are usually compressed as one stream, are read into
+//! memory once when the book opens.
+
+use std::cmp::Ordering;
+use std::fs::File;
+use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use image::{DynamicImage, ImageReader, imageops::FilterType};
+use zip::ZipArchive;
+
+use crate::book::{Content, Loaded, Pages};
+use crate::text::{collapse_whitespace, decode_xml};
+use crate::{Error, ErrorKind, Result};
+
+// The UnRAR source behind the `unrar` crate calls registry, token and crypto
+// functions from advapi32 without linking it.
+#[link(name = "advapi32")]
+unsafe extern "system" {}
+
+const IMAGE_EXTENSIONS: [&str; 7] = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "jfif"];
+/// Largest archive read into memory (7z and RAR).
+const MAX_IN_MEMORY: u64 = 2 * 1024 * 1024 * 1024;
+/// Largest single page image.
+const MAX_PAGE: u64 = 256 * 1024 * 1024;
+/// Bytes read from the start of a page to learn its size without decoding it.
+const HEADER_BYTES: u64 = 256 * 1024;
+/// A page's pixels are shown at 96 per inch at 100%: points = pixels × 0.75.
+const POINTS_PER_PIXEL: f32 = 0.75;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Zip,
+    SevenZip,
+    Tar,
+    Rar,
+}
+
+/// The kind of archive from its first bytes.
+pub fn kind(head: &[u8]) -> Option<Kind> {
+    if head.starts_with(b"PK\x03\x04") {
+        Some(Kind::Zip)
+    } else if head.starts_with(b"7z\xBC\xAF\x27\x1C") {
+        Some(Kind::SevenZip)
+    } else if head.starts_with(b"Rar!\x1A\x07") {
+        Some(Kind::Rar)
+    } else if head.len() >= 262 && &head[257..262] == b"ustar" {
+        Some(Kind::Tar)
+    } else {
+        None
+    }
+}
+
+fn is_image(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let file = lower.rsplit(['/', '\\']).next().unwrap_or_default();
+    !file.starts_with('.')
+        && !lower.contains("__macosx")
+        && file.rsplit('.').next().is_some_and(|e| IMAGE_EXTENSIONS.contains(&e))
+}
+
+/// True when most files in a ZIP are images, so it is a comic rather than another package.
+pub fn looks_like_comic(names: &[String]) -> bool {
+    let files: Vec<&String> = names.iter().filter(|n| !n.ends_with('/')).collect();
+    let images = files.iter().filter(|n| is_image(n)).count();
+    images > 0 && images * 2 >= files.len()
+}
+
+/// Compares names as people number pages: "page2" before "page10", case ignored.
+pub fn natural(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (a.peek().copied(), b.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let take = |it: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut digits = String::new();
+                    while let Some(c) = it.peek().copied().filter(char::is_ascii_digit) {
+                        digits.push(c);
+                        it.next();
+                    }
+                    digits
+                };
+                let (da, db) = (take(&mut a), take(&mut b));
+                let (ta, tb) = (da.trim_start_matches('0'), db.trim_start_matches('0'));
+                let order = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb)).then_with(|| da.len().cmp(&db.len()));
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            (Some(x), Some(y)) => {
+                let order = x.to_lowercase().cmp(y.to_lowercase());
+                if order != Ordering::Equal {
+                    return order;
+                }
+                a.next();
+                b.next();
+            }
+        }
+    }
+}
+
+enum Store {
+    Zip(Mutex<ZipArchive<BufReader<File>>>),
+    /// Offset and length of each page in the file.
+    Tar(PathBuf, Vec<(u64, u64)>),
+    Memory(Vec<Vec<u8>>),
+}
+
+struct Comic {
+    names: Vec<String>,
+    store: Store,
+    /// The last page decoded, kept for redrawing it at another size.
+    decoded: Mutex<Option<(u32, Arc<DynamicImage>)>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn damaged(message: impl Into<String>) -> Error {
+    Error::new(ErrorKind::Damaged, message)
+}
+
+impl Comic {
+    fn page_bytes(&self, page: usize, limit: Option<u64>) -> Result<Vec<u8>> {
+        let limit = limit.unwrap_or(MAX_PAGE);
+        match &self.store {
+            Store::Zip(archive) => {
+                let mut archive = lock(archive);
+                let entry = archive
+                    .by_name(&self.names[page])
+                    .map_err(|e| damaged(format!("A page could not be read: {e}")))?;
+                if entry.size() > MAX_PAGE {
+                    return Err(Error::new(ErrorKind::Unsupported, "A page image is too large to show."));
+                }
+                let mut bytes = Vec::new();
+                entry
+                    .take(limit)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| damaged(format!("A page could not be read: {e}")))?;
+                Ok(bytes)
+            }
+            Store::Tar(path, spans) => {
+                let (offset, length) = spans[page];
+                let mut file = File::open(path).map_err(|e| Error::io("A page could not be read", &e))?;
+                file.seek(SeekFrom::Start(offset)).map_err(|e| Error::io("A page could not be read", &e))?;
+                let mut bytes = Vec::new();
+                file.take(length.min(limit))
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| Error::io("A page could not be read", &e))?;
+                Ok(bytes)
+            }
+            Store::Memory(pages) => {
+                let bytes = &pages[page];
+                Ok(bytes[..bytes.len().min(limit as usize)].to_vec())
+            }
+        }
+    }
+
+    /// A page's size in pixels, from its header when possible.
+    fn dimensions(&self, page: usize) -> Option<(u32, u32)> {
+        let header =
+            |bytes: Vec<u8>| ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok();
+        self.page_bytes(page, Some(HEADER_BYTES))
+            .ok()
+            .and_then(header)
+            .or_else(|| self.page_bytes(page, None).ok().and_then(header))
+    }
+
+    fn decode(&self, page: u32) -> Result<Arc<DynamicImage>> {
+        if let Some((cached, image)) = lock(&self.decoded).as_ref()
+            && *cached == page
+        {
+            return Ok(Arc::clone(image));
+        }
+        let bytes = self.page_bytes(page as usize, None)?;
+        let image = ImageReader::new(Cursor::new(bytes))
+            .with_guessed_format()
+            .map_err(|e| damaged(format!("Page {} could not be read: {e}", page + 1)))?
+            .decode()
+            .map_err(|e| damaged(format!("Page {} is not an image Folio can show: {e}", page + 1)))?;
+        let image = Arc::new(image);
+        *lock(&self.decoded) = Some((page, Arc::clone(&image)));
+        Ok(image)
+    }
+}
+
+impl Pages for Comic {
+    fn render(&self, page: u32, width: u32, height: u32) -> Result<Vec<u8>> {
+        if page as usize >= self.names.len() {
+            return Err(Error::new(ErrorKind::InvalidArgument, format!("The book has no page {}.", page + 1)));
+        }
+        if width == 0 || height == 0 || width > crate::pdf::MAX_SIDE || height > crate::pdf::MAX_SIDE {
+            return Err(Error::new(
+                ErrorKind::InvalidArgument,
+                format!("A page cannot be drawn at {width} × {height}."),
+            ));
+        }
+        let image = self.decode(page)?;
+        let filter = if width < image.width() { FilterType::Triangle } else { FilterType::CatmullRom };
+        let scaled = image.resize_exact(width, height, filter).to_rgba8();
+        // BGRA, premultiplied onto white paper so transparent pages show as paper.
+        let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+        for p in scaled.pixels() {
+            let [r, g, b, a] = p.0;
+            let over = |c: u8| ((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a))) / 255) as u8;
+            pixels.extend_from_slice(&[over(b), over(g), over(r), 255]);
+        }
+        Ok(pixels)
+    }
+}
+
+/// What ComicInfo.xml says: (title, writer).
+fn comic_info(xml: &str) -> (String, String) {
+    let Ok(document) = roxmltree::Document::parse(xml) else { return Default::default() };
+    let field = |name: &str| {
+        document
+            .descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == name)
+            .and_then(|n| n.text())
+            .map(collapse_whitespace)
+            .unwrap_or_default()
+    };
+    let (title, series, number) = (field("Title"), field("Series"), field("Number"));
+    let title = match (series.is_empty(), number.is_empty(), title.is_empty()) {
+        (false, false, _) => format!("{series} #{number}"),
+        (false, true, _) => series,
+        _ => title,
+    };
+    (title, field("Writer"))
+}
+
+pub fn load(path: &Path, kind: Kind) -> Result<Loaded> {
+    let open_error = |e: std::io::Error| Error::io("The book could not be opened", &e);
+    let (mut names, store, info) = match kind {
+        Kind::Zip => {
+            let file = File::open(path).map_err(open_error)?;
+            let mut archive = ZipArchive::new(BufReader::new(file))
+                .map_err(|e| damaged(format!("The comic archive is damaged: {e}")))?;
+            let names: Vec<String> = archive.file_names().filter(|n| is_image(n)).map(str::to_owned).collect();
+            let info = archive.by_name("ComicInfo.xml").ok().and_then(|e| {
+                let mut bytes = Vec::new();
+                e.take(1024 * 1024).read_to_end(&mut bytes).ok().map(|_| decode_xml(&bytes))
+            });
+            (names, Store::Zip(Mutex::new(archive)), info)
+        }
+        Kind::Tar => {
+            let file = File::open(path).map_err(open_error)?;
+            let mut archive = tar::Archive::new(BufReader::new(file));
+            let mut spans = Vec::new();
+            let mut info = None;
+            for entry in archive.entries().map_err(|e| damaged(format!("The comic archive is damaged: {e}")))? {
+                let mut entry = entry.map_err(|e| damaged(format!("The comic archive is damaged: {e}")))?;
+                let name = entry.path().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+                if is_image(&name) {
+                    spans.push((name, entry.raw_file_position(), entry.size()));
+                } else if name.eq_ignore_ascii_case("ComicInfo.xml") {
+                    let mut bytes = Vec::new();
+                    let _ = entry.by_ref().take(1024 * 1024).read_to_end(&mut bytes);
+                    info = Some(decode_xml(&bytes));
+                }
+            }
+            spans.sort_by(|a, b| natural(&a.0, &b.0));
+            let names = spans.iter().map(|s| s.0.clone()).collect();
+            (names, Store::Tar(path.to_owned(), spans.into_iter().map(|s| (s.1, s.2)).collect()), info)
+        }
+        Kind::SevenZip | Kind::Rar => {
+            let length = std::fs::metadata(path).map_err(open_error)?.len();
+            if length > MAX_IN_MEMORY {
+                return Err(Error::new(ErrorKind::Unsupported, "7z and RAR comics larger than 2 GB cannot be opened."));
+            }
+            let (mut pages, info) = if kind == Kind::Rar { read_rar(path)? } else { read_7z(path)? };
+            pages.sort_by(|a, b| natural(&a.0, &b.0));
+            let names = pages.iter().map(|p| p.0.clone()).collect();
+            (names, Store::Memory(pages.into_iter().map(|p| p.1).collect()), info)
+        }
+    };
+    if kind == Kind::Zip {
+        names.sort_by(|a, b| natural(a, b));
+    }
+    if names.is_empty() {
+        return Err(damaged("The archive has no page images."));
+    }
+    let comic = Comic { names, store, decoded: Mutex::new(None) };
+    let pages = (0..comic.names.len())
+        .map(|i| {
+            comic
+                .dimensions(i)
+                .map_or((612.0, 792.0), |(w, h)| (w as f32 * POINTS_PER_PIXEL, h as f32 * POINTS_PER_PIXEL))
+        })
+        .collect();
+    let (info_title, writer) = info.as_deref().map(comic_info).unwrap_or_default();
+    let title = if info_title.is_empty() {
+        path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    } else {
+        info_title
+    };
+    Ok(Loaded {
+        title,
+        authors: writer,
+        language: String::new(),
+        right_to_left: false,
+        pages,
+        spine: Vec::new(),
+        toc: Vec::new(),
+        content: Content::Paged(Arc::new(comic)),
+    })
+}
+
+type Entries = (Vec<(String, Vec<u8>)>, Option<String>);
+
+fn read_7z(path: &Path) -> Result<Entries> {
+    let file = File::open(path).map_err(|e| Error::io("The book could not be opened", &e))?;
+    let mut reader = sevenz_rust2::ArchiveReader::new(BufReader::new(file), sevenz_rust2::Password::empty())
+        .map_err(|e| seven_zip_error(&e))?;
+    let mut pages = Vec::new();
+    let mut info = None;
+    reader
+        .for_each_entries(|entry, data| {
+            if entry.is_directory() {
+                return Ok(true);
+            }
+            let name = entry.name().replace('\\', "/");
+            if is_image(&name) && entry.size() <= MAX_PAGE {
+                let mut bytes = Vec::with_capacity(entry.size() as usize);
+                data.read_to_end(&mut bytes)?;
+                pages.push((name, bytes));
+            } else if name.eq_ignore_ascii_case("ComicInfo.xml") {
+                let mut bytes = Vec::new();
+                data.read_to_end(&mut bytes)?;
+                info = Some(decode_xml(&bytes));
+            }
+            Ok(true)
+        })
+        .map_err(|e| seven_zip_error(&e))?;
+    Ok((pages, info))
+}
+
+fn seven_zip_error(error: &sevenz_rust2::Error) -> Error {
+    let text = error.to_string();
+    if text.to_ascii_lowercase().contains("password") {
+        Error::new(ErrorKind::Password, "This comic archive is protected by a password. Folio cannot open it.")
+    } else {
+        damaged(format!("The 7z comic archive could not be read: {text}"))
+    }
+}
+
+fn read_rar(path: &Path) -> Result<Entries> {
+    let rar_error = |e: unrar::error::UnrarError| {
+        let text = e.to_string();
+        if text.to_ascii_lowercase().contains("password") {
+            Error::new(ErrorKind::Password, "This comic archive is protected by a password. Folio cannot open it.")
+        } else {
+            damaged(format!("The RAR comic archive could not be read: {text}"))
+        }
+    };
+    let mut archive = unrar::Archive::new(path).open_for_processing().map_err(rar_error)?;
+    let mut pages = Vec::new();
+    let mut info = None;
+    while let Some(header) = archive.read_header().map_err(rar_error)? {
+        let entry = header.entry();
+        let name = entry.filename.to_string_lossy().replace('\\', "/");
+        let wanted = entry.is_file()
+            && (is_image(&name) || name.eq_ignore_ascii_case("ComicInfo.xml"))
+            && entry.unpacked_size <= MAX_PAGE;
+        archive = if wanted {
+            let (bytes, rest) = header.read().map_err(rar_error)?;
+            if is_image(&name) {
+                pages.push((name, bytes));
+            } else {
+                info = Some(decode_xml(&bytes));
+            }
+            rest
+        } else {
+            header.skip().map_err(rar_error)?
+        };
+    }
+    Ok((pages, info))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn png(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
+        let image = image::RgbaImage::from_pixel(width, height, image::Rgba(rgba));
+        let mut bytes = Vec::new();
+        DynamicImage::ImageRgba8(image).write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn sorts_pages_naturally() {
+        let mut names = vec!["p10.jpg", "p2.jpg", "P1.jpg", "p02b.jpg", "cover.jpg"];
+        names.sort_by(|a, b| natural(a, b));
+        assert_eq!(names, ["cover.jpg", "P1.jpg", "p2.jpg", "p02b.jpg", "p10.jpg"]);
+        assert!(is_image("Chapter 1/001.JPG") && !is_image("__MACOSX/._001.jpg") && !is_image("notes.txt"));
+    }
+
+    #[test]
+    fn reads_a_cbz_in_page_order_with_its_info() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("issue.cbz");
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for (name, color) in
+            [("page10.png", [0, 0, 255, 255]), ("page2.png", [255, 0, 0, 255]), ("page1.png", [0, 255, 0, 128])]
+        {
+            zip.start_file(name, stored).unwrap();
+            zip.write_all(&png(40, 60, color)).unwrap();
+        }
+        zip.start_file("ComicInfo.xml", stored).unwrap();
+        zip.write_all(
+            b"<ComicInfo><Series>Night Patrol</Series><Number>3</Number><Writer>Ada Writer</Writer></ComicInfo>",
+        )
+        .unwrap();
+        zip.finish().unwrap();
+
+        let loaded = load(&path, Kind::Zip).unwrap();
+        assert_eq!((loaded.title.as_str(), loaded.authors.as_str()), ("Night Patrol #3", "Ada Writer"));
+        assert_eq!(loaded.pages, [(30.0, 45.0); 3]);
+        let Content::Paged(pages) = &loaded.content else { panic!() };
+        // Page 1 is half-transparent green over white paper.
+        let first = pages.render(0, 20, 30).unwrap();
+        assert_eq!(first.len(), 20 * 30 * 4);
+        assert_eq!(&first[..4], &[127, 255, 127, 255]);
+        // Page 2 is red (BGRA).
+        assert_eq!(&pages.render(1, 20, 30).unwrap()[..4], &[0, 0, 255, 255]);
+        assert_eq!(pages.render(3, 20, 30).unwrap_err().kind, ErrorKind::InvalidArgument);
+    }
+
+    #[test]
+    fn reads_a_cbt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("issue.cbt");
+        let mut builder = tar::Builder::new(File::create(&path).unwrap());
+        for name in ["b/2.png", "a/1.png"] {
+            let bytes = png(10, 20, [0, 0, 0, 255]);
+            let mut header = tar::Header::new_gnu();
+            header.set_size(bytes.len() as u64);
+            header.set_cksum();
+            builder.append_data(&mut header, name, bytes.as_slice()).unwrap();
+        }
+        builder.finish().unwrap();
+        drop(builder);
+        let head = std::fs::read(&path).unwrap();
+        assert_eq!(kind(&head), Some(Kind::Tar));
+        let loaded = load(&path, Kind::Tar).unwrap();
+        assert_eq!(loaded.pages.len(), 2);
+        let Content::Paged(pages) = &loaded.content else { panic!() };
+        assert_eq!(&pages.render(0, 5, 10).unwrap()[..4], &[0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn an_archive_without_images_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("empty.cbz");
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        zip.start_file("readme.txt", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"hello").unwrap();
+        zip.finish().unwrap();
+        assert_eq!(load(&path, Kind::Zip).err().unwrap().kind, ErrorKind::Damaged);
+    }
+}

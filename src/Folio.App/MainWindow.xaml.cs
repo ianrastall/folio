@@ -401,7 +401,7 @@ public sealed partial class MainWindow : Window
         }
         bool pdf = _view is PageView;
         GoToPageItem.IsEnabled = pdf;
-        FindItem.IsEnabled = SearchPaneItem.IsEnabled = pdf;
+        FindItem.IsEnabled = SearchPaneItem.IsEnabled = Searchable;
         ApplySearchPane();
         ShowEditCommands();
         FitWidthItem.IsEnabled = FitPageItem.IsEnabled = pdf;
@@ -872,10 +872,13 @@ public sealed partial class MainWindow : Window
         ApplySearchPane();
     }
 
+    /// <summary>Paged books with a text layer (PDF): comics have none, and reflowable search is still to come.</summary>
+    private bool Searchable => _view is PageView && _book?.Searchable == true;
+
     /// <summary>Ctrl+F: shows the Search pane and puts the cursor in the Find box.</summary>
     private void OpenSearch()
     {
-        if (_view is not PageView)
+        if (!Searchable)
         {
             return;
         }
@@ -887,7 +890,7 @@ public sealed partial class MainWindow : Window
     private void ApplySearchPane()
     {
         bool full = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
-        bool visible = _searchVisible && _view is PageView && !full;
+        bool visible = _searchVisible && Searchable && !full;
         SearchPaneItem.IsChecked = _searchVisible;
         SearchPane.Visibility = SearchSplitter.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         SearchColumn.MinWidth = visible ? 240 : 0;
@@ -1039,10 +1042,7 @@ public sealed partial class MainWindow : Window
     {
         if (_hits.Count == 0)
         {
-            if (_view is PageView)
-            {
-                OpenSearch();
-            }
+            OpenSearch();
             return;
         }
         int next = _currentHit < 0 ? 0 : (_currentHit + direction + _hits.Count) % _hits.Count;

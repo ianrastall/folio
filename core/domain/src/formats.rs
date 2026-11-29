@@ -4,6 +4,12 @@
 //! [`FORMATS`], a case in [`detect`] where the extension alone is not
 //! enough, and a case in [`load`].
 
+mod comic;
+mod fb2;
+mod memory;
+mod plain;
+mod web;
+
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -30,6 +36,41 @@ pub struct FormatInfo {
 pub const FORMATS: &[FormatInfo] = &[
     FormatInfo { format: Format::Epub, key: "epub", name: "EPUB", extensions: &["epub"], layout: Layout::Reflowable },
     FormatInfo { format: Format::Pdf, key: "pdf", name: "PDF", extensions: &["pdf"], layout: Layout::Paged },
+    FormatInfo {
+        format: Format::Fb2,
+        key: "fb2",
+        name: "FB2",
+        extensions: &["fb2", "fbz"],
+        layout: Layout::Reflowable,
+    },
+    FormatInfo {
+        format: Format::Comic,
+        key: "comic",
+        name: "comic book",
+        extensions: &["cbz", "cbr", "cb7", "cbt"],
+        layout: Layout::Paged,
+    },
+    FormatInfo {
+        format: Format::Text,
+        key: "txt",
+        name: "text",
+        extensions: &["txt", "text"],
+        layout: Layout::Reflowable,
+    },
+    FormatInfo {
+        format: Format::Html,
+        key: "html",
+        name: "HTML",
+        extensions: &["html", "htm", "xhtml", "xht"],
+        layout: Layout::Reflowable,
+    },
+    FormatInfo {
+        format: Format::Markdown,
+        key: "md",
+        name: "Markdown",
+        extensions: &["md", "markdown"],
+        layout: Layout::Reflowable,
+    },
 ];
 
 /// "PDF and EPUB", for messages.
@@ -76,7 +117,23 @@ pub fn detect(path: &Path) -> Result<Format> {
     if head.starts_with(b"PK\x03\x04") {
         return classify_zip(path);
     }
-    by_extension(path).ok_or_else(|| unsupported(path))
+    if comic::kind(head).is_some() {
+        // 7z, RAR and TAR archives are opened only as comics.
+        return Ok(Format::Comic);
+    }
+    let text = String::from_utf8_lossy(&head[..head.len().min(1024)]).to_ascii_lowercase();
+    if text.contains("<fictionbook") {
+        return Ok(Format::Fb2);
+    }
+    match by_extension(path) {
+        Some(format) => Ok(format),
+        None if text.trim_start_matches('\u{feff}').trim_start().starts_with("<!doctype html")
+            || text.contains("<html") =>
+        {
+            Ok(Format::Html)
+        }
+        None => Err(unsupported(path)),
+    }
 }
 
 fn by_extension(path: &Path) -> Option<Format> {
@@ -110,6 +167,12 @@ fn classify_zip(path: &Path) -> Result<Format> {
     {
         return Ok(Format::Epub);
     }
+    if entries.iter().any(|n| n.to_ascii_lowercase().ends_with(".fb2")) && entries.len() <= 4 {
+        return Ok(Format::Fb2);
+    }
+    if comic::looks_like_comic(&entries) {
+        return Ok(Format::Comic);
+    }
     by_extension(path).ok_or_else(|| {
         Error::new(
             ErrorKind::Unsupported,
@@ -124,6 +187,20 @@ pub fn load(format: Format, path: &Path, id: u64, engines: &Engines) -> Result<L
     match format {
         Format::Epub => load_epub(path),
         Format::Pdf => load_pdf(path, id, engines),
+        Format::Fb2 => fb2::load(path),
+        Format::Text => plain::load(path),
+        Format::Html => web::load_html(path),
+        Format::Markdown => web::load_markdown(path),
+        Format::Comic => {
+            let mut head = [0u8; 512];
+            let read = File::open(path)
+                .and_then(|mut f| f.read(&mut head))
+                .map_err(|e| Error::io("The book could not be opened", &e))?;
+            let kind = comic::kind(&head[..read]).ok_or_else(|| {
+                Error::new(ErrorKind::Damaged, "The file is not a ZIP, RAR, 7z or TAR comic archive.")
+            })?;
+            comic::load(path, kind)
+        }
     }
 }
 
@@ -225,7 +302,7 @@ mod tests {
             assert_eq!(info.format.layout(), info.layout);
             assert_eq!(FORMATS.iter().filter(|f| f.format == info.format).count(), 1);
         }
-        assert_eq!(names(), "EPUB and PDF");
+        assert_eq!(names(), "EPUB, PDF, FB2, comic book, text, HTML and Markdown");
     }
 
     #[test]

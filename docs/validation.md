@@ -1,5 +1,18 @@
 # Validation
 
+## 0.4.0 (29 November 2026): FB2, comics, text, HTML, Markdown
+
+- Rust tests: 38 in the core, 3 at the ABI. The new tests cover:
+  - Decoding: BOM, UTF-8, Windows-1252 guessed, and declared Windows-1251.
+  - The in-memory book: memory then folder, and nothing outside the folder (`..`, drive and root paths refused).
+  - Text: a Gutenberg header with title, author and language; chapters; hard-wrapped lines joined, with hyphenation mended; verse kept; a file of one paragraph per line, split into documents; heading recognition, including a caption's closing line and signatures in capitals; and underscore italics.
+  - Markdown: nested contents with unique anchors, tables, and images from the folder. HTML: title, author and language.
+  - FB2 in Windows-1251: Cyrillic author, sections and nesting, epigraph, poem, a note link across documents, the cover image, well-formed XHTML, and zipped FB2.
+  - CBZ: natural page order, ComicInfo title and writer, and transparency over white paper. CBT, and an archive without images refused.
+- CLI on real and generated files: a 12-page comic packed as CBZ (7-Zip), CB7 (7-Zip), CBR (WinRAR) and CBT (tar) all open with 12 pages in order. *Pride and Prejudice* (Project Gutenberg, illustrated) gives exactly its preface and Chapters I to LXI. A real Markdown guide gives its nested contents. A real HTML page opens.
+- In the app (debug build): a CBR comic, an FB2 book in Windows-1251 with a cover, *Pride and Prejudice* as text, and a Markdown guide, each shown with its Contents pane.
+- Not tested: real-world CBR and CB7 comics (only generated ones), very large comics, and FB2 files from other sources.
+
 ## 0.3.0 (29 November 2026): PDF search and selection
 
 - Rust tests: search on the fixture PDF finds the three matches of "lamp" on page 1. The match rectangles fall where the text is drawn, and the context includes the surrounding words. Match case and whole words exclude what they should, a blank query finds nothing, and an absent page is an error. Selection by drag returns exactly "lamp", by double-click the whole word, and from the margin the nearest word on that line. Search and selection also go through the ABI.

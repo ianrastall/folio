@@ -3,7 +3,7 @@ resolver = "3"
 members = ["core/domain", "core/ffi", "cli"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -21,6 +21,14 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tempfile = "3.27.0"
 zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+base64 = "0.23.1"
+chardetng = "0.1.17"
+encoding_rs = "0.8.44"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+pulldown-cmark = { version = "0.13.0", default-features = false, features = ["html"] }
+sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["ppmd"] }
+tar = "0.4.46"
+unrar = "0.5.8"
 
 [profile.release]
 panic = "unwind"
