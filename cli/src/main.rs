@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use folio_core::book::SearchOptions;
 use folio_core::{Core, Layout, fixtures};
 
 #[derive(Parser)]
@@ -24,7 +25,7 @@ enum Command {
     Info { book: PathBuf },
     /// Lists a book's table of contents.
     Contents { book: PathBuf },
-    /// Draws a PDF page to a PNG file.
+    /// Draws a page of a paged book (PDF, DjVu, XPS, comic) to a PNG file.
     Render {
         book: PathBuf,
         /// Page number, from 1.
@@ -33,6 +34,15 @@ enum Command {
         /// Width in pixels; the height follows the page's shape.
         #[arg(long, default_value_t = 1000)]
         width: u32,
+    },
+    /// Searches every page of a paged book and lists the matches.
+    Search {
+        book: PathBuf,
+        query: String,
+        #[arg(long)]
+        match_case: bool,
+        #[arg(long)]
+        whole_word: bool,
     },
     /// Writes one file of a reflowable book (a chapter, stylesheet or image) to stdout or a file.
     Resource {
@@ -65,6 +75,9 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Info { book } => info(&core, &book),
         Command::Contents { book } => contents(&core, &book),
         Command::Render { book, page, out, width } => render(&core, &book, page, &out, width),
+        Command::Search { book, query, match_case, whole_word } => {
+            search(&core, &book, &query, SearchOptions { match_case, whole_word })
+        }
         Command::Fixtures { folder } => write_fixtures(&folder),
         Command::Resource { book, path, out } => resource(&core, &book, &path, out.as_deref()),
     };
@@ -111,14 +124,33 @@ fn contents(core: &Core, book: &Path) -> Result<(), String> {
 fn render(core: &Core, book: &Path, page: u32, out: &Path, width: u32) -> Result<(), String> {
     let info = core.open_book(book).map_err(|e| e.message)?;
     if info.layout != Layout::Paged {
-        return Err("Only paged books (PDF, comics) can be rendered.".into());
+        return Err("Only paged books (PDF, DjVu, XPS, comics) can be rendered.".into());
     }
     let index = page.checked_sub(1).ok_or("Pages are numbered from 1.")?;
-    let &(w, h) = info.pages.get(index as usize).ok_or(format!("The PDF has {} pages.", info.pages.len()))?;
+    let &(w, h) = info.pages.get(index as usize).ok_or(format!("The book has {} pages.", info.pages.len()))?;
     let height = ((f64::from(width) * f64::from(h) / f64::from(w)).round() as u32).max(1);
     let bitmap = core.render_page(info.id, index, width, height).map_err(|e| e.message)?;
     write_png(out, &bitmap).map_err(|e| format!("{} could not be written: {e}", out.display()))?;
     println!("{} ({} × {})", out.display(), bitmap.width, bitmap.height);
+    Ok(())
+}
+
+fn search(core: &Core, book: &Path, query: &str, options: SearchOptions) -> Result<(), String> {
+    let info = core.open_book(book).map_err(|e| e.message)?;
+    if !info.searchable {
+        return Err("This book has no text to search.".into());
+    }
+    let started = std::time::Instant::now();
+    let mut total = 0;
+    for page in 0..info.pages.len() as u32 {
+        for hit in core.search_page(info.id, page, query, options).map_err(|e| e.message)? {
+            total += 1;
+            let r = hit.rects.first().copied();
+            let at = r.map(|r| format!(" at {:.3},{:.3}", r.left, r.top)).unwrap_or_default();
+            println!("page {}{at}: {}", page + 1, hit.context);
+        }
+    }
+    println!("{total} matches in {:.1} s", started.elapsed().as_secs_f64());
     Ok(())
 }
 
@@ -154,6 +186,8 @@ fn write_fixtures(folder: &Path) -> Result<(), String> {
     write("lcp.epub", fixtures::write_epub(&folder.join("lcp.epub"), fixtures::EpubStyle::Lcp))?;
     write("adept.pdf", fixtures::write_adept_pdf(&folder.join("adept.pdf")))?;
     write("sample.mobi", fixtures::write_mobi(&folder.join("sample.mobi"), false))?;
+    write("sample.djvu", fixtures::write_djvu(&folder.join("sample.djvu")))?;
+    write("sample.xps", fixtures::write_xps(&folder.join("sample.xps")))?;
     write("sample.pdf", fixtures::write_pdf(&folder.join("sample.pdf")))?;
     write("long.pdf", fixtures::write_long_pdf(&folder.join("long.pdf"), 240))?;
     Ok(())

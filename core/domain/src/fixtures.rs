@@ -455,3 +455,171 @@ fn write_pdf_pages(path: &Path, pages: &[PdfPage], outline: &[(&str, usize, bool
         write!(out, "trailer\n<< /Size {} /Root 1 0 R /Info 4 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1);
     std::fs::write(path, out)
 }
+
+/// A two-page DjVu book with a title, an author, bookmarks to each page and
+/// a text layer of words with boxes: page 1 reads "Folio reads DjVu" on one
+/// line and "scanned books" on the next; page 2 reads "Second page".
+pub fn write_djvu(path: &Path) -> std::io::Result<()> {
+    use djvu_rs::djvu_encode::PageEncoder;
+    use djvu_rs::djvu_mut::DjVuDocumentMut;
+    use djvu_rs::metadata::DjVuMetadata;
+    use djvu_rs::text::Rect;
+    use djvu_rs::{Bitmap, DjVuBookmark, TextLayer, TextZone, TextZoneKind};
+
+    const W: u32 = 600;
+    const H: u32 = 800;
+    fn other<E: std::error::Error + Send + Sync + 'static>(error: E) -> std::io::Error {
+        std::io::Error::other(error)
+    }
+
+    fn zone(
+        kind: TextZoneKind,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        text: &str,
+        children: Vec<TextZone>,
+    ) -> TextZone {
+        TextZone { kind, rect: Rect { x, y, width, height }, text: text.to_owned(), children }
+    }
+    // Each word is a black bar 10 pixels per character, so the drawn page
+    // and its text layer line up.
+    let page = |lines: &[&[&str]]| -> std::io::Result<Vec<u8>> {
+        let mut bitmap = Bitmap::new(W, H);
+        let mut line_zones = Vec::new();
+        let mut text = String::new();
+        for (n, words) in lines.iter().enumerate() {
+            let y = 100 + n as u32 * 40;
+            let mut x = 60;
+            let mut word_zones = Vec::new();
+            for word in words.iter() {
+                let width = word.chars().count() as u32 * 10;
+                for py in y..y + 20 {
+                    for px in x..x + width {
+                        bitmap.set(px, py, true);
+                    }
+                }
+                word_zones.push(zone(TextZoneKind::Word, x, y, width, 20, word, Vec::new()));
+                x += width + 10;
+            }
+            let line_text = words.join(" ");
+            text.push_str(&line_text);
+            text.push('\n');
+            line_zones.push(zone(TextZoneKind::Line, 60, y, x - 70, 20, &line_text, word_zones));
+        }
+        let layer =
+            TextLayer { text: text.clone(), zones: vec![zone(TextZoneKind::Page, 0, 0, W, H, &text, line_zones)] };
+        PageEncoder::from_bitmap(&bitmap).with_dpi(100).with_text_layer(layer).encode().map_err(other)
+    };
+    let first = page(&[&["Folio", "reads", "DjVu"], &["scanned", "books"]])?;
+    let second = page(&[&["Second", "page"]])?;
+    let bundle = djvu_rs::djvm::merge(&[&first, &second]).map_err(other)?;
+    let mut document = DjVuDocumentMut::from_bytes(&bundle).map_err(other)?;
+    let mark =
+        |title: &str, url: &str| DjVuBookmark { title: title.to_owned(), url: url.to_owned(), children: Vec::new() };
+    document.set_bookmarks(&[mark("Opening", "#1"), mark("Second page", "#2")]).map_err(other)?;
+    let metadata = DjVuMetadata {
+        title: Some("A Folio DjVu Sample".to_owned()),
+        author: Some("Folio".to_owned()),
+        ..DjVuMetadata::default()
+    };
+    document.set_metadata(&metadata).map_err(other)?;
+    std::fs::write(path, document.try_into_bytes().map_err(other)?)
+}
+
+/// A two-page XPS document, 8.5 × 11 inches, with a title, an author and
+/// an outline to both pages. Each page is white with a black bar near its
+/// top left (96, 96 to 480, 144, in 1/96 inch); the second also has a bar
+/// along its foot.
+pub fn write_xps(path: &Path) -> std::io::Result<()> {
+    const XPS: &str = "http://schemas.microsoft.com/xps/2005/06";
+    let mut zip = ZipWriter::new(File::create(path)?);
+    let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let mut add = |name: &str, text: String| -> std::io::Result<()> {
+        zip.start_file(name, deflated)?;
+        zip.write_all(text.as_bytes())
+    };
+    add(
+        "[Content_Types].xml",
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="fdseq" ContentType="application/vnd.ms-package.xps-fixeddocumentsequence+xml"/>
+  <Default Extension="fdoc" ContentType="application/vnd.ms-package.xps-fixeddocument+xml"/>
+  <Default Extension="fpage" ContentType="application/vnd.ms-package.xps-fixedpage+xml"/>
+  <Default Extension="struct" ContentType="application/vnd.ms-package.xps-documentstructure+xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+</Types>"#
+            .to_owned(),
+    )?;
+    add(
+        "_rels/.rels",
+        format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="R0" Type="{XPS}/fixedrepresentation" Target="/FixedDocumentSequence.fdseq"/>
+  <Relationship Id="R1" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="/docProps/core.xml"/>
+</Relationships>"#
+        ),
+    )?;
+    add(
+        "docProps/core.xml",
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <dc:title>A Folio XPS Sample</dc:title>
+  <dc:creator>Folio</dc:creator>
+</cp:coreProperties>"#
+            .to_owned(),
+    )?;
+    add(
+        "FixedDocumentSequence.fdseq",
+        format!(
+            r#"<FixedDocumentSequence xmlns="{XPS}"><DocumentReference Source="/Documents/1/FixedDocument.fdoc"/></FixedDocumentSequence>"#
+        ),
+    )?;
+    add(
+        "Documents/1/FixedDocument.fdoc",
+        format!(
+            r#"<FixedDocument xmlns="{XPS}">
+  <PageContent Source="Pages/1.fpage" Width="816" Height="1056"><PageContent.LinkTargets><LinkTarget Name="Opening"/></PageContent.LinkTargets></PageContent>
+  <PageContent Source="Pages/2.fpage" Width="816" Height="1056"><PageContent.LinkTargets><LinkTarget Name="Closing"/></PageContent.LinkTargets></PageContent>
+</FixedDocument>"#
+        ),
+    )?;
+    add(
+        "Documents/1/_rels/FixedDocument.fdoc.rels",
+        format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="S0" Type="{XPS}/documentstructure" Target="Structure/DocStructure.struct"/>
+</Relationships>"#
+        ),
+    )?;
+    add(
+        "Documents/1/Structure/DocStructure.struct",
+        format!(
+            r#"<DocumentStructure xmlns="{XPS}/documentstructure">
+  <DocumentStructure.Outline><DocumentOutline xml:lang="en-US">
+    <OutlineEntry OutlineLevel="1" OutlineTarget="../FixedDocument.fdoc#Opening" Description="Opening"/>
+    <OutlineEntry OutlineLevel="2" OutlineTarget="../FixedDocument.fdoc#Closing" Description="Closing"/>
+  </DocumentOutline></DocumentStructure.Outline>
+</DocumentStructure>"#
+        ),
+    )?;
+    for (page, name, extra) in [
+        (1, "Opening", ""),
+        (2, "Closing", r##"<Path Data="M 96,960 L 720,960 720,1008 96,1008 Z" Fill="#FF000000"/>"##),
+    ] {
+        add(
+            &format!("Documents/1/Pages/{page}.fpage"),
+            format!(
+                r##"<FixedPage xmlns="{XPS}" Width="816" Height="1056" xml:lang="en-US">
+  <Canvas Name="{name}"><Path Data="M 96,96 L 480,96 480,144 96,144 Z" Fill="#FF000000"/>{extra}</Canvas>
+</FixedPage>"##
+            ),
+        )?;
+    }
+    zip.finish()?;
+    Ok(())
+}

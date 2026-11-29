@@ -88,6 +88,8 @@ pub enum Format {
     Markdown,
     Comic,
     Kindle,
+    Djvu,
+    Xps,
 }
 
 impl Format {

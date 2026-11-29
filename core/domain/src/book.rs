@@ -66,6 +66,11 @@ pub trait Pages: Send + Sync {
     /// rows top to bottom with no padding.
     fn render(&self, page: u32, width: u32, height: u32) -> Result<Vec<u8>>;
 
+    /// Whether the pages have text to search and select.
+    fn searchable(&self) -> bool {
+        false
+    }
+
     /// The matches for `query` on one page. Formats without a text layer find nothing.
     fn search(&self, _page: u32, _query: &str, _options: SearchOptions) -> Result<Vec<PageHit>> {
         Ok(Vec::new())
@@ -107,8 +112,8 @@ pub struct Loaded {
 }
 
 impl Loaded {
-    /// Whether the book's text can be searched and selected: PDF so far.
-    pub fn searchable(&self, format: crate::Format) -> bool {
-        format == crate::Format::Pdf
+    /// Whether the book's text can be searched and selected.
+    pub fn searchable(&self) -> bool {
+        matches!(&self.content, Content::Paged(pages) if pages.searchable())
     }
 }

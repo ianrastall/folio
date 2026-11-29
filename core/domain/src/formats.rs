@@ -5,11 +5,13 @@
 //! enough, and a case in [`load`].
 
 mod comic;
+mod djvu;
 mod fb2;
 mod memory;
 mod mobi;
 mod plain;
 mod web;
+mod xps;
 
 use std::fs::File;
 use std::io::{BufReader, Read};
@@ -44,6 +46,8 @@ pub const FORMATS: &[FormatInfo] = &[
         extensions: &["mobi", "azw3", "azw", "kf8", "prc", "pdb"],
         layout: Layout::Reflowable,
     },
+    FormatInfo { format: Format::Djvu, key: "djvu", name: "DjVu", extensions: &["djvu", "djv"], layout: Layout::Paged },
+    FormatInfo { format: Format::Xps, key: "xps", name: "XPS", extensions: &["xps", "oxps"], layout: Layout::Paged },
     FormatInfo {
         format: Format::Fb2,
         key: "fb2",
@@ -122,6 +126,9 @@ pub fn detect(path: &Path) -> Result<Format> {
     if head.windows(5).any(|w| w == b"%PDF-") {
         return Ok(Format::Pdf);
     }
+    if head.starts_with(b"AT&TFORM") {
+        return Ok(Format::Djvu);
+    }
     if head.starts_with(b"PK\x03\x04") {
         return classify_zip(path);
     }
@@ -187,6 +194,10 @@ fn classify_zip(path: &Path) -> Result<Format> {
     {
         return Ok(Format::Epub);
     }
+    // XPS and OpenXPS: a fixed document sequence, possibly stored in pieces.
+    if entries.iter().any(|n| n.to_ascii_lowercase().contains(".fdseq")) {
+        return Ok(Format::Xps);
+    }
     if entries.iter().any(|n| n.to_ascii_lowercase().ends_with(".fb2")) && entries.len() <= 4 {
         return Ok(Format::Fb2);
     }
@@ -212,6 +223,8 @@ pub fn load(format: Format, path: &Path, id: u64, engines: &Engines) -> Result<L
         Format::Html => web::load_html(path),
         Format::Markdown => web::load_markdown(path),
         Format::Kindle => mobi::load(path),
+        Format::Djvu => djvu::load(path),
+        Format::Xps => xps::load(path),
         Format::Comic => {
             let mut head = [0u8; 512];
             let read = File::open(path)
@@ -251,6 +264,10 @@ struct PdfBook {
 }
 
 impl Pages for PdfBook {
+    fn searchable(&self) -> bool {
+        true
+    }
+
     fn render(&self, page: u32, width: u32, height: u32) -> Result<Vec<u8>> {
         let mut engine = lock(&PDF_ENGINE);
         let engine = engine.as_mut().ok_or_else(|| Error::new(ErrorKind::Engine, "The PDF engine is not loaded."))?;
@@ -323,7 +340,7 @@ mod tests {
             assert_eq!(info.format.layout(), info.layout);
             assert_eq!(FORMATS.iter().filter(|f| f.format == info.format).count(), 1);
         }
-        assert_eq!(names(), "EPUB, PDF, Kindle, FB2, comic book, text, HTML and Markdown");
+        assert_eq!(names(), "EPUB, PDF, Kindle, DjVu, XPS, FB2, comic book, text, HTML and Markdown");
     }
 
     #[test]
@@ -371,5 +388,73 @@ mod tests {
         fixtures::write_adept_pdf(&path).unwrap();
         let error = load(Format::Pdf, &path, u64::MAX - 1, &Engines::new(Path::new(&pdfium))).err().unwrap();
         assert_eq!((error.kind, error.drm), (ErrorKind::Drm, Some(Drm::Adobe)), "{}", error.message);
+    }
+
+    #[test]
+    fn reads_a_djvu_book() {
+        let dir = tempfile::tempdir().unwrap();
+        // Named as something else: DjVu is recognised by its content.
+        let path = dir.path().join("sample.bin");
+        fixtures::write_djvu(&path).unwrap();
+        assert_eq!(detect(&path).unwrap(), Format::Djvu);
+        let book = load(Format::Djvu, &path, 0, &Engines::new(Path::new("unused"))).unwrap();
+        assert_eq!((book.title.as_str(), book.authors.as_str()), ("A Folio DjVu Sample", "Folio"));
+        assert_eq!(book.pages, vec![(432.0, 576.0), (432.0, 576.0)]);
+        let toc: Vec<_> = book.toc.iter().map(|e| (e.title.as_str(), e.target.clone())).collect();
+        assert_eq!(toc, vec![("Opening", Some((0, String::new()))), ("Second page", Some((1, String::new())))]);
+        assert!(book.searchable());
+        let Content::Paged(pages) = &book.content else { panic!("DjVu is paged") };
+
+        // Half size: "Folio" is drawn at 30..55 × 50..60, and the margin is white.
+        let pixels = pages.render(0, 300, 400).unwrap();
+        assert_eq!(pixels.len(), 300 * 400 * 4);
+        let at = |x: usize, y: usize| &pixels[(y * 300 + x) * 4..][..4];
+        assert!(at(40, 55)[0] < 64, "{:?}", at(40, 55));
+        assert_eq!(at(5, 5), [255, 255, 255, 255]);
+        // Larger than the page's own 600 × 800 (djvu-rs is drawn at 2× and
+        // resized): "Folio" stays at 90..165 × 150..180.
+        let big = pages.render(0, 900, 1200).unwrap();
+        let dark = |x: usize, y: usize| big[(y * 900 + x) * 4] < 128;
+        assert!(dark(93, 153) && dark(160, 176));
+        assert!(!dark(86, 160) && !dark(120, 146) && !dark(120, 184));
+
+        let hits = pages.search(0, "reads djvu", SearchOptions::default()).unwrap();
+        assert_eq!(hits.len(), 1);
+        let r = hits[0].rects[0];
+        assert!((r.left - 0.2).abs() < 0.01 && (r.right - 220.0 / 600.0).abs() < 0.01, "{r:?}");
+        assert!((r.top - 0.125).abs() < 0.01 && (r.bottom - 0.15).abs() < 0.01, "{r:?}");
+        assert_eq!(hits[0].context, "Folio reads DjVu scanned books");
+        assert_eq!(pages.search(1, "second", SearchOptions::default()).unwrap().len(), 1);
+
+        let from = PagePoint { x: 70.0 / 600.0, y: 150.0 / 800.0 };
+        let to = PagePoint { x: 200.0 / 600.0, y: 150.0 / 800.0 };
+        assert_eq!(pages.select(0, from, to, true).unwrap().text, "scanned books");
+    }
+
+    #[test]
+    fn reads_an_xps_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.zip");
+        fixtures::write_xps(&path).unwrap();
+        assert_eq!(detect(&path).unwrap(), Format::Xps);
+        let book = load(Format::Xps, &path, 0, &Engines::new(Path::new("unused"))).unwrap();
+        assert_eq!((book.title.as_str(), book.authors.as_str()), ("A Folio XPS Sample", "Folio"));
+        assert_eq!(book.pages, vec![(612.0, 792.0), (612.0, 792.0)]);
+        let toc: Vec<_> = book.toc.iter().map(|e| (e.title.as_str(), e.depth, e.target.clone())).collect();
+        assert_eq!(toc, vec![("Opening", 0, Some((0, String::new()))), ("Closing", 1, Some((1, String::new())))]);
+        assert!(!book.searchable());
+        let Content::Paged(pages) = &book.content else { panic!("XPS is paged") };
+
+        // Half size: the bar is at 48..240 × 48..72; page 2 also has one at 48..360 × 480..504.
+        for page in 0..2 {
+            let pixels = pages.render(page, 408, 528).unwrap();
+            assert_eq!(pixels.len(), 408 * 528 * 4);
+            let at = |x: usize, y: usize| pixels[(y * 408 + x) * 4..][..4].to_vec();
+            assert_eq!(at(100, 60), [0, 0, 0, 255]);
+            assert_eq!(at(10, 10), [255, 255, 255, 255]);
+            assert_eq!(at(200, 490)[0] == 0, page == 1);
+        }
+        assert!(pages.render(2, 10, 10).is_err());
+        drop(book);
     }
 }

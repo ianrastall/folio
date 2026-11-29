@@ -57,7 +57,7 @@ const PDFACTION_GOTO: c_ulong = 1;
 const FPDF_MATCHCASE: c_ulong = 0x1;
 const FPDF_MATCHWHOLEWORD: c_ulong = 0x2;
 /// Matches found on one page beyond this are dropped.
-const MAX_PAGE_HITS: usize = 1000;
+pub(crate) const MAX_PAGE_HITS: usize = 1000;
 /// Characters of context on each side of a match.
 const CONTEXT: c_int = 40;
 /// Points of tolerance when finding the character under the pointer.

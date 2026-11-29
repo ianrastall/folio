@@ -67,7 +67,7 @@ impl Core {
             id,
             format,
             layout: loaded.content.layout(),
-            searchable: loaded.searchable(format),
+            searchable: loaded.searchable(),
             path: path.to_owned(),
             title: loaded.title,
             authors: loaded.authors,

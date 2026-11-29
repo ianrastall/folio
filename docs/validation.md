@@ -1,5 +1,14 @@
 # Validation
 
+## 0.6.0 (29 November 2026): DjVu and XPS
+
+- Rust tests: 52 in the core, 3 at the ABI. A generated two-page DjVu book (bundled, with title, author, bookmarks and a text layer of word boxes) is recognised by content under another extension, read end to end, drawn at half and 1.5× size with its words in place, searched across words and lines, and selected by word. Text-layer search and selection, bookmark targets, the drawing-size rule and the indirect-file folder rule have unit tests. A generated XPS document (outline, link targets, core properties) is recognised as a ZIP with a `.fdseq` part, read, and drawn by Windows at half size, pixel-checked on both pages.
+- Real DjVu books (scans from a personal library): a 179-page scan without a text layer opens, draws and is correctly not searchable; three OCR'd scans of 230–350 pages open in under 0.1 s, one with 18 bookmarks in Contents, and searching for "Kasparov" found 11 and 30 matches in two of them in about 0.1 s each, highlighted on the word.
+- djvu-rs draws a page's image exactly only at its own size, half and twice it: at other sizes the image drifted by up to about 2.5% from its own text layer (seen as search highlights beside the words), and at a quarter and below strokes thickened. Folio now draws at those sizes only and resizes itself; renders at 200–3500 px wide match the page drawn at its own size and resized (mean difference under 2 grey levels).
+- Real XPS and OpenXPS: an 8-page XPS written by WPF's XPS writer (Georgia text) and a 3-page OpenXPS printed through the Microsoft XPS Document Writer (text, a filled ellipse) open and draw with their fonts in the app.
+- In the app: DjVu Contents, search highlights, double-click and drag selection; XPS paging and the "no table of contents" note.
+- Not tested: indirect (multi-file) DjVu on real files, DjVu with page rotation, XPS files with an outline from other producers.
+
 ## 0.5.0 (29 November 2026): Kindle books
 
 - Rust tests: 43 in the core, 3 at the ABI. The new tests cover PalmDOC decompression (literals, back references and space pairs), trailing entries, variable-width numbers, and base 32. They check that anchors resolve from positions (id, aid, start of part), and that `kindle:embed`, `kindle:flow` and `kindle:pos:fid` are rewritten. A generated legacy MOBI book is read end to end: Windows-1252 text, the page-break split, `filepos` links across documents, a `recindex` image, and guide-based Contents. Kindle DRM is refused with the scheme named.
