@@ -35,7 +35,7 @@ Your library, reading positions and settings live in `%LOCALAPPDATA%\folio`. Upg
 
 ## Build
 
-Windows 11 x64, .NET SDK 10.0.1xx (`global.json`), Rust 1.99.1 (`rust-toolchain.toml`), Visual Studio 2022+ C++ build tools, Inno Setup 6 and PowerShell 7. The shared [Jupiter.UI](../jupiter-ui/readme.md) must be checked out beside this repository as `jupiter-ui`.
+Windows 11 x64, .NET SDK 10.0.1xx (`global.json`), Rust 1.99.1 (`rust-toolchain.toml`), Visual Studio 2022+ C++ build tools, Inno Setup 6 and PowerShell 7. The shared [Jupiter.UI](https://github.com/ianrastall/jupiter-ui) must be cloned beside this repository as `jupiter-ui`.
 
 ```powershell
 pwsh build/build.ps1
