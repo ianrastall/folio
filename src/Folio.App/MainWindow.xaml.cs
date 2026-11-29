@@ -7,6 +7,7 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.Windows.Storage.Pickers;
@@ -30,7 +31,8 @@ public sealed record TocRow(TocEntry Entry)
 
 public sealed partial class MainWindow : Window
 {
-    private static readonly string[] OpenTypes = [".pdf", ".epub"];
+    /// <summary>The formats the core opens, asked once at startup.</summary>
+    private IReadOnlyList<FormatInfo> _formats = [];
 
     private readonly AppSettings _settings;
     private readonly FolioCore? _core;
@@ -71,6 +73,15 @@ public sealed partial class MainWindow : Window
             EmptyOpenButton.IsEnabled = false;
             return;
         }
+        try
+        {
+            _formats = _core.ListFormats();
+        }
+        catch (FolioCoreException e)
+        {
+            AppLog.Write($"The format list could not be read: {e.Message}");
+        }
+        EmptyText.Text = $"Open a book, or drop one on this window. Folio opens {FormatNames()} files.";
 
         string? startup = options.OpenPath is { } path
             ? Path.GetFullPath(path)
@@ -124,7 +135,17 @@ public sealed partial class MainWindow : Window
             if (request == _openRequest && !_closed)
             {
                 AppLog.Write($"{path} could not be opened: {e.Message}");
-                ShowNotice(InfoBarSeverity.Error, "The book could not be opened", $"{Path.GetFileName(path)}: {e.Message}");
+                if (e is FolioBookException { Kind: ErrorKind.Drm })
+                {
+                    // Folio does not remove DRM; it says which app can open the book and offers Open with.
+                    var openWith = new Button { Content = "Open with another app…" };
+                    openWith.Click += (_, _) => OpenWithAnotherApp(path);
+                    ShowNotice(InfoBarSeverity.Warning, "This book is protected by DRM", $"{Path.GetFileName(path)}: {e.Message}", openWith);
+                }
+                else
+                {
+                    ShowNotice(InfoBarSeverity.Error, "The book could not be opened", $"{Path.GetFileName(path)}: {e.Message}");
+                }
                 ShowStatus();
             }
             return;
@@ -139,15 +160,15 @@ public sealed partial class MainWindow : Window
         Notice.Visibility = Visibility.Collapsed;
         _book = info;
         IReaderView view;
-        if (info.Format == BookFormat.Pdf)
+        if (info.Layout == BookLayout.Paged)
         {
-            view = new PdfView(_core, info);
+            view = new PageView(_core, info);
         }
         else
         {
-            var epub = new EpubView(_core, info);
-            epub.KeyPressed += (key, control, shift, alt) => HandleKey(key, control, shift, alt, inReader: true);
-            view = epub;
+            var reflowable = new ReflowableView(_core, info);
+            reflowable.KeyPressed += (key, control, shift, alt) => HandleKey(key, control, shift, alt, inReader: true);
+            view = reflowable;
         }
         view.PlaceChanged += OnPlaceChanged;
         view.Problem += message => ShowNotice(InfoBarSeverity.Warning, "Part of the book could not be shown", message);
@@ -219,9 +240,9 @@ public sealed partial class MainWindow : Window
             return;
         }
         var picker = new FileOpenPicker(AppWindow.Id);
-        foreach (string type in OpenTypes)
+        foreach (string extension in _formats.SelectMany(f => f.Extensions).Distinct())
         {
-            picker.FileTypeFilter.Add(type);
+            picker.FileTypeFilter.Add($".{extension}");
         }
         if (_book is not null && Path.GetDirectoryName(_book.Path) is { } folder)
         {
@@ -257,14 +278,15 @@ public sealed partial class MainWindow : Window
         {
             return;
         }
+        // The core recognises a book by its content and says so when it cannot open one.
         var items = await e.DataView.GetStorageItemsAsync();
-        if (items.OfType<StorageFile>().FirstOrDefault(f => OpenTypes.Contains(Path.GetExtension(f.Path).ToLowerInvariant())) is { } file)
+        if (items.OfType<StorageFile>().FirstOrDefault() is { } file)
         {
             await OpenBookAsync(file.Path);
         }
         else if (items.Count > 0)
         {
-            ShowNotice(InfoBarSeverity.Informational, "Nothing to open", "Folio opens PDF and EPUB files.");
+            ShowNotice(InfoBarSeverity.Informational, "Nothing to open", $"Drop a file. Folio opens {FormatNames()} files.");
         }
     }
 
@@ -324,7 +346,7 @@ public sealed partial class MainWindow : Window
         {
             return $"File not found · {b.Path}";
         }
-        string format = b.Format == BookFormat.Pdf ? "PDF" : "EPUB";
+        string format = b.FormatName.Length > 0 ? b.FormatName : b.Format == BookFormat.Pdf ? "PDF" : "EPUB";
         string progress = b.Progress > 0 ? $" · {Percent(b.Progress)} read" : "";
         return b.Authors.Length > 0 ? $"{b.Authors} · {format}{progress}" : $"{format}{progress}";
     }
@@ -361,13 +383,13 @@ public sealed partial class MainWindow : Window
         {
             item.IsEnabled = open;
         }
-        bool pdf = _view is PdfView;
+        bool pdf = _view is PageView;
         GoToPageItem.IsEnabled = pdf;
         FitWidthItem.IsEnabled = FitPageItem.IsEnabled = pdf;
-        bool chapters = _view is EpubView || (_view as PdfView)?.HasChapters == true;
+        bool chapters = _view is ReflowableView || (_view as PageView)?.HasChapters == true;
         NextChapterItem.IsEnabled = PreviousChapterItem.IsEnabled = open && chapters;
-        NextChapterItem.Text = _view is EpubView ? "Next section" : "Next chapter";
-        PreviousChapterItem.Text = _view is EpubView ? "Previous section" : "Previous chapter";
+        NextChapterItem.Text = _view is ReflowableView ? "Next section" : "Next chapter";
+        PreviousChapterItem.Text = _view is ReflowableView ? "Previous section" : "Previous chapter";
         ApplyContentsPane();
         ShowZoom();
         ShowStatus();
@@ -425,7 +447,7 @@ public sealed partial class MainWindow : Window
         {
             return;
         }
-        // The first entry of the furthest chapter reached: an EPUB file can hold several entries.
+        // The first entry of the furthest chapter reached: a spine item can hold several entries.
         int index = _view.CurrentIndex, best = -1;
         TreeViewNode? current = null;
         foreach (var (entryIndex, node) in _tocNodes)
@@ -483,10 +505,10 @@ public sealed partial class MainWindow : Window
             return;
         }
         StatusText.Text = _view.Location.Length > 0 ? _view.Location : "Opening…";
-        var progress = _view is EpubView epub ? epub.Progress : _view.Position?.Progress ?? 0;
+        var progress = _view is ReflowableView epub ? epub.Progress : _view.Position?.Progress ?? 0;
         string zoom = _view switch
         {
-            PdfView pdf => $" · {Percent(pdf.EffectiveScale)} zoom",
+            PageView pdf => $" · {Percent(pdf.EffectiveScale)} zoom",
             _ => $" · Text {_settings.TextSize} px",
         };
         DetailText.Text = $"{Percent(progress)} read{zoom}";
@@ -494,11 +516,52 @@ public sealed partial class MainWindow : Window
 
     private static string Percent(double value) => $"{Math.Round(value * 100):0}%";
 
-    private void ShowNotice(InfoBarSeverity severity, string title, string message)
+    /// <summary>"EPUB and PDF", from the core's format list.</summary>
+    private string FormatNames()
+    {
+        var names = _formats.Select(f => f.Name).ToList();
+        return names.Count switch
+        {
+            0 => "PDF and EPUB",
+            1 => names[0],
+            _ => $"{string.Join(", ", names[..^1])} and {names[^1]}",
+        };
+    }
+
+    /// <summary>
+    /// Shows Windows' Open with dialog for a file, without changing the default app.
+    /// The dialog waits until it is closed, so it runs on its own thread, owned by
+    /// this window, and the window keeps drawing meanwhile.
+    /// </summary>
+    private void OpenWithAnotherApp(string path)
+    {
+        nint owner = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        var thread = new Thread(() => ShowOpenWith(owner, path)) { IsBackground = true, Name = "open-with" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+    }
+
+    private static unsafe void ShowOpenWith(nint owner, string path)
+    {
+        const int OAIF_EXEC = 0x4, OAIF_HIDE_REGISTRATION = 0x20;
+        const int Cancelled = unchecked((int)0x800704C7);
+        fixed (char* file = path)
+        {
+            var info = new OpenAsInfo { File = file, Class = null, Flags = OAIF_EXEC | OAIF_HIDE_REGISTRATION };
+            int result = SHOpenWithDialog(owner, &info);
+            if (result < 0 && result != Cancelled)
+            {
+                AppLog.Write($"The Open with dialog failed for {path}: 0x{result:X8}");
+            }
+        }
+    }
+
+    private void ShowNotice(InfoBarSeverity severity, string title, string message, ButtonBase? action = null)
     {
         Notice.Severity = severity;
         Notice.Title = title;
         Notice.Message = message;
+        Notice.ActionButton = action;
         Notice.Visibility = Visibility.Visible;
         Notice.IsOpen = true;
     }
@@ -535,7 +598,7 @@ public sealed partial class MainWindow : Window
         return focused is null || ReferenceEquals(focused, Root);
     }
 
-    /// <summary>Every shortcut, from XAML focus or from a key pressed inside the EPUB view.</summary>
+    /// <summary>Every shortcut, from XAML focus or from a key pressed inside the reflowable view.</summary>
     private bool HandleKey(VirtualKey key, bool control, bool shift, bool alt, bool inReader)
     {
         if (alt)
@@ -615,7 +678,7 @@ public sealed partial class MainWindow : Window
 
     private async Task GoToPageAsync()
     {
-        if (_view is not PdfView pdf)
+        if (_view is not PageView pdf)
         {
             return;
         }
@@ -682,7 +745,7 @@ public sealed partial class MainWindow : Window
 
     private void SetPdfZoom(double zoom)
     {
-        if (_view is PdfView pdf)
+        if (_view is PageView pdf)
         {
             pdf.SetZoom(zoom);
         }
@@ -694,9 +757,9 @@ public sealed partial class MainWindow : Window
         ZoomInItem.IsEnabled = _view?.CanZoomIn == true;
         ZoomOutItem.IsEnabled = _view?.CanZoomOut == true;
         ActualSizeItem.IsEnabled = _view is not null;
-        double setting = (_view as PdfView)?.ZoomSetting ?? 1;
-        FitWidthItem.IsChecked = _view is PdfView && setting == 0;
-        FitPageItem.IsChecked = _view is PdfView && setting < 0;
+        double setting = (_view as PageView)?.ZoomSetting ?? 1;
+        FitWidthItem.IsChecked = _view is PageView && setting == 0;
+        FitPageItem.IsChecked = _view is PageView && setting < 0;
         ShowStatus();
     }
 
@@ -754,7 +817,7 @@ public sealed partial class MainWindow : Window
     /// <summary>Called by the Settings window after a reading setting changes.</summary>
     internal void OnReadingSettingsChanged()
     {
-        (_view as EpubView)?.SendStyle();
+        (_view as ReflowableView)?.SendStyle();
         ShowZoom();
     }
 
@@ -765,13 +828,13 @@ public sealed partial class MainWindow : Window
         var rows = new (string Key, string Action)[]
         {
             ("Right / Left", "Next or previous page"),
-            ("Page Down / Page Up, Space / Shift+Space", "Down or up a screen (PDF); next or previous page (EPUB)"),
-            ("Down / Up", "Scroll a little (PDF); next or previous page (EPUB)"),
-            ("Ctrl+Right / Ctrl+Left", "Next or previous chapter (PDF) or section (EPUB)"),
+            ("Page Down / Page Up, Space / Shift+Space", "Down or up a screen (PDF-style books); next or previous page (EPUB-style books)"),
+            ("Down / Up", "Scroll a little (PDF-style books); next or previous page (EPUB-style books)"),
+            ("Ctrl+Right / Ctrl+Left", "Next or previous chapter (PDF-style books) or section (EPUB-style books)"),
             ("Home / End", "Beginning or end of the book"),
-            ("Ctrl+G", "Go to a page (PDF)"),
-            ("Ctrl++ / Ctrl+- / Ctrl+0", "Zoom in, zoom out, actual size (EPUB: text size)"),
-            ("Ctrl+1 / Ctrl+2", "Fit width, fit page (PDF)"),
+            ("Ctrl+G", "Go to a page (PDF-style books)"),
+            ("Ctrl++ / Ctrl+- / Ctrl+0", "Zoom in, zoom out, actual size (EPUB-style books: text size)"),
+            ("Ctrl+1 / Ctrl+2", "Fit width, fit page (PDF-style books)"),
             ("Ctrl+B", "Show or hide the Contents pane"),
             ("Ctrl+O", "Open a book"),
             ("Ctrl+W", "Close the book"),
@@ -890,6 +953,17 @@ public sealed partial class MainWindow : Window
         CloseCurrentBook(rememberLast: true);
         _core?.Dispose();
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private unsafe struct OpenAsInfo
+    {
+        public char* File;
+        public char* Class;
+        public int Flags;
+    }
+
+    [LibraryImport("shell32.dll")]
+    private static unsafe partial int SHOpenWithDialog(nint parent, OpenAsInfo* info);
 
     [LibraryImport("user32.dll")]
     private static partial uint GetDpiForWindow(nint window);

@@ -24,10 +24,6 @@ const MAX_DOCUMENT: u64 = 32 * 1024 * 1024;
 const MAX_DEPTH: u32 = 16;
 const MAX_TOC: usize = 20_000;
 
-/// Font obfuscation, which is not DRM: such books open, and the browser
-/// falls back to other fonts for the obfuscated ones.
-const FONT_OBFUSCATION: [&str; 2] = ["http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"];
-
 pub struct Epub {
     archive: Mutex<ZipArchive<BufReader<File>>>,
     /// Lower-cased archive path to the path as stored, for references whose case differs.
@@ -157,27 +153,16 @@ impl Epub {
     }
 
     /// Books with publisher DRM cannot be read; font obfuscation alone is fine.
+    /// Books with DRM are refused with the scheme named; font obfuscation alone is fine.
     fn refuse_drm(&self) -> Result<()> {
-        let drm = || {
-            Err(Error::new(
-                ErrorKind::Unsupported,
-                "This EPUB is protected by DRM. Folio opens only books without DRM.",
-            ))
-        };
-        if self.stored_name("META-INF/rights.xml").is_some() {
-            return drm();
+        let optional = |path: &str| self.stored_name(path).and_then(|_| self.read_text(path).ok());
+        let names: Vec<&str> = self.names.values().map(String::as_str).collect();
+        let encryption = optional("META-INF/encryption.xml");
+        let rights = optional("META-INF/rights.xml");
+        match crate::drm::in_package(&names, encryption.as_deref(), rights.as_deref()) {
+            Some(drm) => Err(drm.error()),
+            None => Ok(()),
         }
-        if self.stored_name("META-INF/encryption.xml").is_none() {
-            return Ok(());
-        }
-        let text = self.read_text("META-INF/encryption.xml")?;
-        let document = parse(&text)?;
-        let encrypted = document
-            .descendants()
-            .filter(|n| n.is_element() && n.tag_name().name() == "EncryptionMethod")
-            .filter_map(|n| attribute(n, "Algorithm"))
-            .any(|algorithm| !FONT_OBFUSCATION.contains(&algorithm));
-        if encrypted { drm() } else { Ok(()) }
     }
 
     /// The package document named by META-INF/container.xml, or the first .opf in the archive.
@@ -416,7 +401,7 @@ mod tests {
         let path = dir.path().join("drm.epub");
         fixtures::write_epub(&path, fixtures::EpubStyle::Drm).unwrap();
         let error = Epub::open(&path).err().unwrap();
-        assert_eq!(error.kind, ErrorKind::Unsupported);
+        assert_eq!((error.kind, error.drm), (ErrorKind::Drm, Some(crate::Drm::Adobe)));
 
         let path = dir.path().join("fonts.epub");
         fixtures::write_epub(&path, fixtures::EpubStyle::ObfuscatedFonts).unwrap();

@@ -15,8 +15,14 @@ pub enum EpubStyle {
     Epub3,
     /// EPUB 2 with an NCX table of contents.
     Epub2,
-    /// Encrypted with publisher DRM.
+    /// Adobe DRM (rights.xml and encrypted content).
     Drm,
+    /// Readium LCP.
+    Lcp,
+    /// Apple FairPlay.
+    Apple,
+    /// Encrypted content with no known scheme.
+    OtherDrm,
     /// Fonts obfuscated, which is not DRM.
     ObfuscatedFonts,
 }
@@ -90,7 +96,8 @@ pub fn write_epub(path: &Path, style: EpubStyle) -> std::io::Result<()> {
 "#,
     )?;
     let algorithm = match style {
-        EpubStyle::Drm => Some("http://www.w3.org/2001/04/xmlenc#aes128-cbc"),
+        EpubStyle::Drm | EpubStyle::Lcp | EpubStyle::OtherDrm => Some("http://www.w3.org/2001/04/xmlenc#aes128-cbc"),
+        EpubStyle::Apple => Some("http://itunes.apple.com/dataenc"),
         EpubStyle::ObfuscatedFonts => Some("http://www.idpf.org/2008/embedding"),
         _ => None,
     };
@@ -107,6 +114,18 @@ pub fn write_epub(path: &Path, style: EpubStyle) -> std::io::Result<()> {
 "#
             ),
         )?;
+    }
+    match style {
+        EpubStyle::Drm => add(
+            &mut zip,
+            "META-INF/rights.xml",
+            r#"<?xml version="1.0"?><adept:rights xmlns:adept="http://ns.adobe.com/adept"><adept:licenseToken/></adept:rights>"#,
+        )?,
+        EpubStyle::Lcp => add(&mut zip, "META-INF/license.lcpl", r#"{"id":"sample","encryption":{}}"#)?,
+        EpubStyle::Apple => {
+            add(&mut zip, "META-INF/sinf.xml", "<fairplay:sinf xmlns:fairplay=\"http://itunes.apple.com/ns/epub\"/>")?
+        }
+        _ => {}
     }
 
     let epub3 = style != EpubStyle::Epub2;
@@ -233,6 +252,18 @@ pub fn write_pdf(path: &Path) -> std::io::Result<()> {
         PdfPage { width: 792, height: 612, heading: "Page three".into(), lines: 12 },
     ];
     write_pdf_pages(path, &pages, &[("Page one", 0, false), ("Page three", 2, true)])
+}
+
+/// The three-page PDF with an Adobe DRM (EBX_HANDLER) encryption dictionary,
+/// which PDFium cannot open.
+pub fn write_adept_pdf(path: &Path) -> std::io::Result<()> {
+    write_pdf(path)?;
+    let text = std::fs::read_to_string(path)?;
+    let protected = text.replace(
+        "/Root 1 0 R /Info 4 0 R >>",
+        "/Root 1 0 R /Info 4 0 R /Encrypt << /Filter /EBX_HANDLER /V 4 /R 4 /Length 128 /ADEPT_LICENSE (x) >> /ID [<00> <00>] >>",
+    );
+    std::fs::write(path, protected)
 }
 
 /// A long PDF of `count` US Letter pages with an outline entry every ten pages.

@@ -1,5 +1,13 @@
 # Validation
 
+## 0.2.0 (29 November 2026): two kinds of book, DRM named
+
+- Rust tests: 27 pass (24 in the core, 3 at the ABI), run in parallel three times. They cover the format list (one entry per format, stable keys), detection by content before extension (an EPUB named .pdf and the reverse), and a message for unknown files that names the supported formats. They also check DRM recognition: Adobe (rights.xml, and an EBX_HANDLER PDF through PDFium), Readium LCP, Apple and unknown encryption each give `ErrorKind::Drm` with the scheme, while font obfuscation still opens. Through the ABI, `ListFormats` and a DRM error carry their scheme. Running tests in parallel showed that two PDF engines in one process crash PDFium, so the engine and book ids are now process-wide.
+- C# binding check (15 checks): Adobe EPUB and PDF refused as DRM with the app named, layouts and format names reported, and the format list.
+- In the app (debug build): an Adobe EPUB and an LCP EPUB show "This book is protected by DRM" with the scheme, the app to use and "Open with another app…". The button opens Windows' Open with dialog; it now runs on its own thread so the window keeps drawing. A PDF and an EPUB still open and page as before.
+
+## 0.1.0
+
 What was tested for Folio 0.1.0, on 29 November 2026, on Ian's machine (Windows 11 Pro 26300, x64, 150% display scale).
 
 ## Automated (every `build/build.ps1`)

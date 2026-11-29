@@ -70,12 +70,23 @@ fn result(message: &impl Message) -> *mut ResultHandle {
 fn error_response(request_id: u64, kind: messages::ErrorKind, message: impl Into<String>) -> messages::Response {
     messages::Response {
         request_id,
-        result: Some(response::Result::Error(messages::Error { kind: kind as i32, message: message.into() })),
+        result: Some(response::Result::Error(messages::Error {
+            kind: kind as i32,
+            message: message.into(),
+            drm: messages::DrmScheme::Unspecified as i32,
+        })),
     }
 }
 
 fn domain_error(request_id: u64, error: &folio_core::Error) -> messages::Response {
-    error_response(request_id, convert::error_kind(error.kind), error.message.clone())
+    messages::Response {
+        request_id,
+        result: Some(response::Result::Error(messages::Error {
+            kind: convert::error_kind(error.kind) as i32,
+            message: error.message.clone(),
+            drm: convert::drm(error.drm) as i32,
+        })),
+    }
 }
 
 /// Reads `len` bytes at `ptr`; a null pointer is valid only with length zero.
@@ -132,6 +143,9 @@ pub fn dispatch(core: &Core, req: messages::Request) -> messages::Response {
             }))
         }
         Some(C::ClearRecent(_)) => done(core.clear_recent()),
+        Some(C::ListFormats(_)) => ok(response::Result::Formats(messages::FormatList {
+            formats: core.formats().iter().map(convert::format_info).collect(),
+        })),
         None => error_response(id, messages::ErrorKind::UnknownCommand, "Unknown or missing command."),
     }
 }
@@ -446,6 +460,7 @@ mod tests {
         assert_eq!(opened.request_id, 7);
         let Some(response::Result::Book(info)) = opened.result else { panic!("unexpected {opened:?}") };
         assert_eq!(info.format, messages::BookFormat::Epub as i32);
+        assert_eq!((info.layout, info.format_name.as_str()), (messages::BookLayout::Reflowable as i32, "EPUB"));
         assert_eq!(info.title, "A Sample Book");
         assert_eq!(info.spine.len(), 3);
         assert_eq!(info.toc[1].fragment, "section");
@@ -493,6 +508,30 @@ mod tests {
         assert_eq!(unsafe { folio_render_page(core, info.book_id, 0, 10, 10, &mut bitmap, &mut error) }, FOLIO_OK);
         assert!(bitmap.is_null());
         assert!(matches!(decode_result(error).result, Some(response::Result::Error(_))));
+
+        let formats = call(
+            core,
+            messages::Request {
+                request_id: 12,
+                command: Some(request::Command::ListFormats(messages::ListFormats {})),
+            },
+        );
+        let Some(response::Result::Formats(list)) = formats.result else { panic!("unexpected {formats:?}") };
+        assert!(list.formats.iter().any(|f| f.name == "EPUB" && f.extensions == ["epub"]));
+
+        let protected = book.with_file_name("drm.epub");
+        folio_core::fixtures::write_epub(&protected, folio_core::fixtures::EpubStyle::Drm).unwrap();
+        let refused = call(
+            core,
+            messages::Request {
+                request_id: 13,
+                command: Some(request::Command::OpenBook(messages::OpenBook {
+                    path: protected.to_str().unwrap().into(),
+                })),
+            },
+        );
+        let Some(response::Result::Error(e)) = refused.result else { panic!("unexpected {refused:?}") };
+        assert_eq!((e.kind, e.drm), (messages::ErrorKind::Drm as i32, messages::DrmScheme::Adobe as i32));
 
         let unknown = call(core, messages::Request { request_id: 11, command: None });
         let Some(response::Result::Error(e)) = unknown.result else { panic!("unexpected {unknown:?}") };

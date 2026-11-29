@@ -124,6 +124,8 @@ fn write_fixtures(folder: &Path) -> Result<(), String> {
     write("sample.epub", fixtures::write_epub(&folder.join("sample.epub"), fixtures::EpubStyle::Epub3))?;
     write("sample-epub2.epub", fixtures::write_epub(&folder.join("sample-epub2.epub"), fixtures::EpubStyle::Epub2))?;
     write("drm.epub", fixtures::write_epub(&folder.join("drm.epub"), fixtures::EpubStyle::Drm))?;
+    write("lcp.epub", fixtures::write_epub(&folder.join("lcp.epub"), fixtures::EpubStyle::Lcp))?;
+    write("adept.pdf", fixtures::write_adept_pdf(&folder.join("adept.pdf")))?;
     write("sample.pdf", fixtures::write_pdf(&folder.join("sample.pdf")))?;
     write("long.pdf", fixtures::write_long_pdf(&folder.join("long.pdf"), 240))?;
     Ok(())

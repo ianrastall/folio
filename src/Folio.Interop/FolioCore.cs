@@ -81,6 +81,9 @@ public sealed class FolioCore : IDisposable
 
     public void ClearRecent() => Call(new Request { ClearRecent = new ClearRecent() });
 
+    /// <summary>The formats this core opens, with their extensions and layout.</summary>
+    public IReadOnlyList<FormatInfo> ListFormats() => Call(new Request { ListFormats = new ListFormats() }).Formats.Formats;
+
     public unsafe RenderedPage RenderPage(ulong bookId, uint page, uint width, uint height)
     {
         NativeStatus status;

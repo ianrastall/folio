@@ -13,11 +13,12 @@ using Windows.System;
 namespace Jupiter.Folio.App;
 
 /// <summary>
-/// A PDF as one continuous column of pages. Only the pages near the view
-/// have elements and bitmaps; they are drawn by the core off the UI thread,
-/// nearest first, at the display's pixel density.
+/// A paged book (PDF and the other fixed-page formats) as one continuous
+/// column of pages. Only the pages near the view have elements and bitmaps;
+/// they are drawn by the core off the UI thread, nearest first, at the
+/// display's pixel density.
 /// </summary>
-public sealed partial class PdfView : UserControl, IReaderView
+public sealed partial class PageView : UserControl, IReaderView
 {
     private const double PointsToDips = 96.0 / 72.0;
     private const double PageMargin = 24;   // around the column of pages
@@ -47,7 +48,7 @@ public sealed partial class PdfView : UserControl, IReaderView
     private double? _target;            // a vertical offset asked for but not yet reached
     private bool _laidOut, _rendering, _closed, _problemShown;
 
-    public PdfView(FolioCore core, BookInfo book)
+    public PageView(FolioCore core, BookInfo book)
     {
         _core = core;
         _book = book;

@@ -14,13 +14,14 @@ using Windows.UI.ViewManagement;
 namespace Jupiter.Folio.App;
 
 /// <summary>
-/// An EPUB in a WebView2. The reader page (Assets/reader) shows one spine
+/// A reflowable book (EPUB, and the formats the core converts to the same
+/// shape) in a WebView2. The reader page (Assets/reader) shows one spine
 /// item at a time as columns of pages, in a sandboxed frame where the book's
 /// own scripts never run. Every request is answered here: the reader page from
 /// the app's resources, the book's files from the core, and anything else
 /// (the web) is refused, so a book cannot reach the network.
 /// </summary>
-public sealed partial class EpubView : UserControl, IReaderView
+public sealed partial class ReflowableView : UserControl, IReaderView
 {
     private const string Host = "folio.example";
     private const string Origin = "https://" + Host;
@@ -42,7 +43,7 @@ public sealed partial class EpubView : UserControl, IReaderView
     private double _fraction;
     private bool _shown, _closed;
 
-    public EpubView(FolioCore core, BookInfo book)
+    public ReflowableView(FolioCore core, BookInfo book)
     {
         _core = core;
         _book = book;

@@ -5,7 +5,8 @@ A Windows reader for PDF and EPUB books. Part of Jupiter.
 Folio opens both formats in one window and remembers your place in every book.
 
 - **PDF**: pages in one continuous column, drawn by PDFium at the display's pixel density. Fit width, fit page or a zoom from 25% to 800%, go to a page, and the book's outline in the Contents pane.
-- **EPUB** (2 and 3): text laid out as pages, two side by side when the window is wide enough. It follows the app's dark or light theme, with your choice of text size and font. The book's table of contents is in the Contents pane, and links inside the book work. Books with DRM are not supported.
+- **EPUB** (2 and 3): text laid out as pages, two side by side when the window is wide enough. It follows the app's dark or light theme, with your choice of text size and font. The book's table of contents is in the Contents pane, and links inside the book work.
+- **DRM**: Folio does not remove DRM. For a protected book it names the scheme (Adobe, Readium LCP, Apple) and the app that opens it, and offers Windows' Open with dialog.
 - **Library**: the recent books list shows how far you have read; your place is kept even after you clear the list. A moved or renamed book keeps its place too.
 - Folio reopens the last book where you left off. It also appears in Explorer's "Open with" list for `.pdf` and `.epub`, without changing your default apps.
 

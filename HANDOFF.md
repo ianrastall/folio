@@ -1,6 +1,6 @@
 # Folio handoff
 
-Folio 0.1.0, 29 November 2026. Repository `D:/jupiter/folio`, branch `main`.
+Folio 0.2.0, 29 November 2026. Repository `D:/jupiter/folio`, branch `main`.
 
 ## Commands
 
@@ -13,7 +13,7 @@ Run everything from the repository root in PowerShell 7.
 | Rust tests with PDF rendering | `$env:FOLIO_TEST_PDFIUM = "$PWD\third_party\pdfium\bin\pdfium.dll"; cargo test --workspace --target-dir target` |
 | Debug app build | `dotnet build src/Folio.App -c Debug` |
 | Run with a scratch data folder | `src\Folio.App\bin\x64\Debug\net10.0-windows10.0.26100.0\win-x64\Folio.exe --data <folder> [book]` |
-| Test books | `cargo run -p folio-cli -- fixtures <folder>` (sample EPUB 3 and 2, a DRM EPUB, a 3-page and a 240-page PDF) |
+| Test books | `cargo run -p folio-cli -- fixtures <folder>` (sample EPUB 3 and 2, Adobe and LCP protected EPUBs, an Adobe protected PDF, a 3-page and a 240-page PDF) |
 | Draw a PDF page | `cargo run -p folio-cli -- --pdfium third_party\pdfium\bin\pdfium.dll render <pdf> <page> out.png` |
 | Window capture for review | `python tests/capture_window.py <pid> out.png --title-contains Folio` |
 | Redraw the icon | `pwsh build/make_icon.ps1` |
@@ -30,16 +30,21 @@ The minimum OS is Windows 11 24H2 (10.0.26100). The Windows App SDK sets the upg
 
 | Path | What |
 | --- | --- |
-| `core/domain` | `folio_core`: `Core` (open books, command layer), `library` (library.json), `epub`, `pdf` (PDFium binding), `fixtures` |
+| `core/domain` | `folio_core`: `Core` (open books, command layer), `book` (the two kinds of book), `formats` (format list, detection, adapters), `drm` (recognising DRM), `library` (library.json), `epub`, `pdf` (PDFium binding), `fixtures` |
 | `core/ffi` | `folio_ffi.dll`: the C ABI, version 1; contract at the top of `src/lib.rs` |
 | `cli` | `folio` command line |
 | `proto/folio.proto` | Messages between shell and core |
 | `src/Folio.Interop` | `FolioCore`: typed managed access, SafeHandles |
-| `src/Folio.App` | WinUI shell: `MainWindow`, `PdfView`, `EpubView`, `SettingsWindow`, `Assets/reader` (the EPUB reader page, embedded) |
+| `src/Folio.App` | WinUI shell: `MainWindow`, `PageView` (paged books), `ReflowableView` (reflowable books), `SettingsWindow`, `Assets/reader` (the reader page, embedded) |
 | `tests/Folio.BindingCheck` | C# boundary checks, run by `build.ps1` |
 | `build` | `build.ps1`, `installer.iss`, `native.targets`, `fetch-pdfium.ps1`, `make_icon.ps1` |
 
 ## How it works
+
+- **Two kinds of book.** Every format becomes a reflowable book (a spine of XHTML documents and the files they refer to, read through `book::Resources`) or a paged book (fixed pages of known sizes, drawn through `book::Pages`). The shell picks its view by `BookInfo.layout` and takes the format list (names, extensions) from `ListFormats`. It never branches on a format. Adding a format means a `Format` variant, an entry in `formats::FORMATS`, detection in `formats::detect` when the extension is not enough, and an adapter in `formats::load`. Reflowable adapters can build their XHTML in memory and implement `Resources` over it.
+- **Formats in the library** are stored by stable key (`"epub"`, `"pdf"`), as strings, so a library written by a newer Folio with more formats still loads.
+- **DRM.** `drm.rs` recognises Adobe (rights.xml or an EBX_HANDLER PDF), Readium LCP (license.lcpl), Apple (sinf.xml) and other encrypted content, and returns `ErrorKind::Drm` with the scheme and the app that opens it. The shell shows that in an InfoBar with "Open with another app…" (`SHOpenWithDialog`, on its own thread). Folio does not remove DRM.
+- **PDFium is process-wide.** One engine per process, shared by every `Core`, and book ids are unique across the process, because PDFium keeps global state.
 
 - **Ownership.** Rust owns the library and positions (`library.json`), EPUB parsing and resource reads, and PDF access and rendering. The shell owns presentation: window layout, settings (`ui.json`), the EPUB page layout in WebView2, and the PDF page canvas.
 - **PDF view.** A ScrollViewer over a Canvas. Only pages within two of the view have elements. Each is rendered by the core on a worker thread at the display's pixel density, nearest page first, and re-rendered on a zoom change; at most 48 megapixels per page. A scroll asked for before the canvas extent has grown is kept as a target until it lands, so restoring a position cannot be lost to layout timing.

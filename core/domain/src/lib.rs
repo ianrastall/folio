@@ -1,12 +1,18 @@
 //! Folio's domain core.
 //!
 //! [`Core`] owns the open books, the library of recently opened books with
-//! their saved positions ([`library`]), EPUB reading ([`epub`]) and PDF
-//! rendering through PDFium ([`pdf`]). It has no dependency on any shell: the
-//! C ABI facade in `core/ffi` and the CLI in `cli/` both use it directly.
+//! their saved positions ([`library`]) and the file formats ([`formats`]).
+//! Every format becomes one of two kinds of book ([`book`]): a reflowable
+//! book (a reading order of XHTML documents, as EPUB has) or a paged book
+//! (fixed pages drawn to bitmaps, as PDF has). The shell has one view for
+//! each kind. The core has no dependency on any shell: the C ABI facade in
+//! `core/ffi` and the CLI in `cli/` both use it directly.
 
+pub mod book;
+pub mod drm;
 pub mod epub;
 pub mod fixtures;
+pub mod formats;
 pub mod library;
 mod paths;
 pub mod pdf;
@@ -18,6 +24,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+pub use book::Layout;
+pub use drm::Drm;
 pub use reader::{Bitmap, Core};
 
 /// The kinds of expected failure. The shell words its messages from these.
@@ -31,17 +39,21 @@ pub enum ErrorKind {
     Password,
     Engine,
     Internal,
+    /// The book is protected by DRM; [`Error::drm`] names the scheme.
+    Drm,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
     pub kind: ErrorKind,
     pub message: String,
+    /// Set with [`ErrorKind::Drm`].
+    pub drm: Option<Drm>,
 }
 
 impl Error {
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into() }
+        Self { kind, message: message.into(), drm: None }
     }
 
     pub(crate) fn io(context: &str, error: &std::io::Error) -> Self {
@@ -63,19 +75,36 @@ impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// A file format Folio opens. [`formats::FORMATS`] lists each with its
+/// name, extensions and layout; adding a format adds a variant here and an
+/// adapter in [`formats`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Format {
     Pdf,
     Epub,
 }
 
 impl Format {
+    fn info(self) -> &'static formats::FormatInfo {
+        formats::FORMATS.iter().find(|f| f.format == self).expect("every format is listed")
+    }
+
+    /// The name people know the format by, such as "EPUB".
     pub fn name(self) -> &'static str {
-        match self {
-            Format::Pdf => "PDF",
-            Format::Epub => "EPUB",
-        }
+        self.info().name
+    }
+
+    /// The stable key stored in library.json, such as "epub".
+    pub fn key(self) -> &'static str {
+        self.info().key
+    }
+
+    pub fn layout(self) -> Layout {
+        self.info().layout
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        formats::FORMATS.iter().find(|f| f.key == key).map(|f| f.format)
     }
 }
 
@@ -128,12 +157,13 @@ pub struct SpineItem {
 pub struct BookInfo {
     pub id: u64,
     pub format: Format,
+    pub layout: Layout,
     pub path: PathBuf,
     pub title: String,
     pub authors: String,
-    /// PDF: each page's size in points, rotation applied.
+    /// Paged books: each page's size in points, rotation applied.
     pub pages: Vec<(f32, f32)>,
-    /// EPUB: the reading order.
+    /// Reflowable books: the reading order.
     pub spine: Vec<SpineItem>,
     pub toc: Vec<TocEntry>,
     pub position: Option<Position>,
@@ -146,7 +176,10 @@ pub struct RecentBook {
     pub path: String,
     pub title: String,
     pub authors: String,
-    pub format: Format,
+    /// None for a format this version of Folio does not know (written by a newer one).
+    pub format: Option<Format>,
+    /// "EPUB", "PDF" and so on.
+    pub format_name: String,
     pub progress: f64,
     pub last_opened: i64,
     pub exists: bool,

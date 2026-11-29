@@ -96,7 +96,7 @@
                 <ScrollViewer x:Name="EmptyState" Grid.Row="1">
                     <StackPanel Padding="24" MaxWidth="640" HorizontalAlignment="Left" Spacing="8">
                         <TextBlock Text="No book open" Style="{StaticResource JupiterPageHeadingTextStyle}" />
-                        <TextBlock Text="Open a PDF or EPUB file, or drop one on this window." Style="{StaticResource JupiterBodyTextStyle}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="EmptyText" Text="Open a book, or drop one on this window." Style="{StaticResource JupiterBodyTextStyle}" TextWrapping="Wrap" />
                         <Button x:Name="EmptyOpenButton" Content="Open…" Style="{StaticResource AccentButtonStyle}" Click="OnOpenFile" Margin="0,8,0,0" />
 
                         <TextBlock x:Name="RecentHeading" Text="Recent books" Style="{StaticResource JupiterSectionHeadingTextStyle}" Margin="0,24,0,4" />

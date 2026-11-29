@@ -27,7 +27,7 @@ try
     using var core = FolioCore.Create(data, Path.Combine(AppContext.BaseDirectory, "pdfium.dll"));
 
     var epub = core.OpenBook(Path.Combine(books, "sample.epub"));
-    Check(epub.Format == BookFormat.Epub && epub.Title == "A Sample Book", "EPUB opens with its title");
+    Check(epub.Format == BookFormat.Epub && epub.Layout == BookLayout.Reflowable && epub.FormatName == "EPUB" && epub.Title == "A Sample Book", "EPUB opens as a reflowable book with its title");
     Check(epub.Spine.Count == 3 && epub.Toc.Count == 3 && epub.Toc[1].Fragment == "section", "EPUB spine and contents");
     var css = core.ReadResource(epub.BookId, "OEBPS/styles/book.css");
     Check(css.MediaType == "text/css" && css.Data.Length > 0, "EPUB resource read");
@@ -44,7 +44,7 @@ try
     core.CloseBook(epub.BookId);
 
     var pdf = core.OpenBook(Path.Combine(books, "sample.pdf"));
-    Check(pdf.Format == BookFormat.Pdf && pdf.Pages.Count == 3 && pdf.Toc.Count == 2, "PDF opens with pages and outline");
+    Check(pdf.Layout == BookLayout.Paged && pdf.Pages.Count == 3 && pdf.Toc.Count == 2, "PDF opens as a paged book with pages and outline");
     var page = core.RenderPage(pdf.BookId, 0, 306, 396);
     Check(page.Width == 306 && page.Height == 396 && page.Pixels.Length == 306 * 396 * 4, "PDF page renders at the asked size");
     Check(page.Pixels[0] == 255 && page.Pixels[3] == 255, "PDF page is opaque white paper");
@@ -66,8 +66,20 @@ try
     }
     catch (FolioBookException e)
     {
-        Check(e.Kind == ErrorKind.Unsupported, "a DRM book is Unsupported");
+        Check(e.Kind == ErrorKind.Drm && e.Message.Contains("Adobe Digital Editions"), "a DRM book is refused with the scheme named");
     }
+    try
+    {
+        core.OpenBook(Path.Combine(books, "adept.pdf"));
+        Check(false, "an Adobe DRM PDF is refused");
+    }
+    catch (FolioBookException e)
+    {
+        Check(e.Kind == ErrorKind.Drm, "an Adobe DRM PDF is refused as DRM");
+    }
+    var formats = core.ListFormats();
+    Check(formats.Any(f => f.Name == "EPUB" && f.Layout == BookLayout.Reflowable)
+        && formats.Any(f => f.Name == "PDF" && f.Layout == BookLayout.Paged), "the format list names both layouts");
 
     var again = core.OpenBook(Path.Combine(books, "sample.epub"));
     Check(again.HasPosition && again.Position.Index == 1, "the saved position comes back");

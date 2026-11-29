@@ -37,7 +37,9 @@ struct Entry {
     title: String,
     #[serde(default)]
     authors: String,
-    format: Format,
+    /// The format's key ("epub", "pdf"). A string, so a library written by a
+    /// newer Folio with more formats still loads.
+    format: String,
     #[serde(default)]
     size: u64,
     #[serde(default)]
@@ -132,7 +134,7 @@ impl Library {
                     path: String::new(),
                     title: String::new(),
                     authors: String::new(),
-                    format: opened.format,
+                    format: String::new(),
                     size: 0,
                     fingerprint: String::new(),
                     last_opened: 0,
@@ -145,7 +147,7 @@ impl Library {
         entry.path = path_text;
         entry.title = opened.title;
         entry.authors = opened.authors;
-        entry.format = opened.format;
+        entry.format = opened.format.key().to_owned();
         entry.size = opened.size;
         entry.fingerprint = opened.fingerprint;
         entry.last_opened = now();
@@ -175,7 +177,9 @@ impl Library {
                 path: b.path.clone(),
                 title: b.title.clone(),
                 authors: b.authors.clone(),
-                format: b.format,
+                format: Format::from_key(&b.format),
+                format_name: Format::from_key(&b.format)
+                    .map_or_else(|| b.format.to_uppercase(), |f| f.name().to_owned()),
                 progress: b.position.map_or(0.0, |p| p.progress),
                 last_opened: b.last_opened,
                 exists: Path::new(&b.path).is_file(),
@@ -352,7 +356,7 @@ mod tests {
                 path: format!("C:\\b{i}.pdf"),
                 title: String::new(),
                 authors: String::new(),
-                format: Format::Pdf,
+                format: "pdf".into(),
                 size: 0,
                 fingerprint: String::new(),
                 last_opened: i as i64,

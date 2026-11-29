@@ -30,10 +30,11 @@ message Request {
     SavePosition save_position = 5;
     RecentBooks recent_books = 6;
     ClearRecent clear_recent = 7;
+    ListFormats list_formats = 8;
   }
 }
 
-// Opens a PDF or EPUB, records it as recently opened and returns its
+// Opens a book in any supported format, records it as recently opened and returns its
 // structure with the saved reading position.
 message OpenBook {
   string path = 1;
@@ -43,7 +44,7 @@ message CloseBook {
   uint64 book_id = 1;
 }
 
-// EPUB only: one file from the book's archive, by its path inside the archive.
+// Reflowable books: one file from the book, by its path inside the book.
 message ReadResource {
   uint64 book_id = 1;
   string path = 2;
@@ -62,6 +63,30 @@ message RecentBooks {
 // Empties the recent list. Saved positions are kept.
 message ClearRecent {}
 
+// The formats this core opens, for file pickers and messages.
+message ListFormats {}
+
+// How a book is shown: reflowable books (EPUB and the formats converted to
+// the same shape) in the reading view, paged books (PDF and other fixed-page
+// formats) as rendered pages.
+enum BookLayout {
+  BOOK_LAYOUT_UNSPECIFIED = 0;
+  BOOK_LAYOUT_REFLOWABLE = 1;
+  BOOK_LAYOUT_PAGED = 2;
+}
+
+message FormatInfo {
+  // "EPUB", "PDF" and so on.
+  string name = 1;
+  // Lower case, without the dot.
+  repeated string extensions = 2;
+  BookLayout layout = 3;
+}
+
+message FormatList {
+  repeated FormatInfo formats = 1;
+}
+
 enum BookFormat {
   BOOK_FORMAT_UNSPECIFIED = 0;
   BOOK_FORMAT_PDF = 1;
@@ -69,13 +94,13 @@ enum BookFormat {
 }
 
 message Position {
-  // PDF: the page index. EPUB: the spine index.
+  // Paged books: the page index. Reflowable books: the spine index.
   uint32 index = 1;
   // How far into that page or spine item the view starts, 0 to 1.
   double fraction = 2;
   // How far through the whole book the reader is, 0 to 1, for the recent list.
   double progress = 3;
-  // PDF only: 0 fits the width, -1 fits the page, otherwise a scale (1 = 100%).
+  // Paged books only: 0 fits the width, -1 fits the page, otherwise a scale (1 = 100%).
   double zoom = 4;
 }
 
@@ -98,30 +123,34 @@ message TocEntry {
   uint32 depth = 2;
   // False when the entry is only a heading for the entries below it.
   bool has_target = 3;
-  // PDF: the page index. EPUB: the spine index.
+  // Paged books: the page index. Reflowable books: the spine index.
   uint32 index = 4;
-  // EPUB: the element ID within that spine item, or empty.
+  // Reflowable books: the element ID within that spine item, or empty.
   string fragment = 5;
 }
 
 message BookInfo {
   uint64 book_id = 1;
+  // PDF or EPUB only; newer formats leave this unspecified and are known by
+  // format_name. The shell chooses its view by layout.
   BookFormat format = 2;
   string path = 3;
   string title = 4;
   // Comma-separated; empty when the book names no author.
   string authors = 5;
-  // PDF: every page's size.
+  // Paged books: every page's size.
   repeated PageSize pages = 6;
-  // EPUB: the reading order.
+  // Reflowable books: the reading order.
   repeated SpineItem spine = 7;
   repeated TocEntry toc = 8;
   bool has_position = 9;
   Position position = 10;
-  // EPUB: the book's language tag, or empty.
+  // Reflowable books: the language tag, or empty.
   string language = 11;
-  // EPUB: true when pages progress right to left.
+  // Reflowable books: true when pages progress right to left.
   bool right_to_left = 12;
+  BookLayout layout = 13;
+  string format_name = 14;
 }
 
 message Resource {
@@ -139,6 +168,7 @@ message RecentBook {
   int64 last_opened = 6;
   // False when the file is no longer at its path.
   bool exists = 7;
+  string format_name = 8;
 }
 
 message RecentList {
@@ -159,11 +189,23 @@ enum ErrorKind {
   ERROR_KIND_PASSWORD = 7;
   ERROR_KIND_ENGINE = 8;
   ERROR_KIND_INTERNAL = 9;
+  // The book is protected by DRM; Error.drm names the scheme.
+  ERROR_KIND_DRM = 10;
+}
+
+enum DrmScheme {
+  DRM_SCHEME_UNSPECIFIED = 0;
+  DRM_SCHEME_ADOBE = 1;
+  DRM_SCHEME_READIUM_LCP = 2;
+  DRM_SCHEME_APPLE = 3;
+  DRM_SCHEME_KINDLE = 4;
+  DRM_SCHEME_OTHER = 5;
 }
 
 message Error {
   ErrorKind kind = 1;
   string message = 2;
+  DrmScheme drm = 3;
 }
 
 message Empty {}
@@ -176,5 +218,6 @@ message Response {
     BookInfo book = 4;
     Resource resource = 5;
     RecentList recent = 6;
+    FormatList formats = 7;
   }
 }
