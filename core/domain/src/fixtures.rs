@@ -623,3 +623,280 @@ pub fn write_xps(path: &Path) -> std::io::Result<()> {
     zip.finish()?;
     Ok(())
 }
+
+/// A two-pixel PNG, for documents with a picture.
+pub fn png_dot() -> Vec<u8> {
+    let image = image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 30, 30, 255]));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut bytes, image::ImageFormat::Png).expect("PNG in memory");
+    bytes.into_inner()
+}
+
+const WORD_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const RELS_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+/// A Word document: a Title paragraph and a front paragraph, then
+/// "Opening" (Heading 1, with formatting, a bulleted and a numbered list, a
+/// table with a merged cell, a picture, an external link, a link to the
+/// bookmark "End", a footnote and a tracked deletion), "A detail"
+/// (Heading 2) and "Closing" (Heading 1, holding the bookmark).
+pub fn write_docx(path: &Path) -> std::io::Result<()> {
+    let mut zip = ZipWriter::new(File::create(path)?);
+    let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let mut add = |name: &str, bytes: &[u8]| -> std::io::Result<()> {
+        zip.start_file(name, deflated)?;
+        zip.write_all(bytes)
+    };
+    add(
+        "[Content_Types].xml",
+        br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Default Extension="png" ContentType="image/png"/>
+<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#,
+    )?;
+    add(
+        "_rels/.rels",
+        br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+</Relationships>"#,
+    )?;
+    add(
+        "docProps/core.xml",
+        br#"<?xml version="1.0" encoding="UTF-8"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:title>A Folio Word Sample</dc:title><dc:creator>Folio</dc:creator><dc:language>en-GB</dc:language>
+</cp:coreProperties>"#,
+    )?;
+    add(
+        "word/_rels/document.xml.rels",
+        br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
+<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>
+<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/dot.png"/>
+<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/" TargetMode="External"/>
+</Relationships>"#,
+    )?;
+    add(
+        "word/styles.xml",
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="{WORD_NS}">
+<w:style w:type="paragraph" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/></w:style>
+<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="1"/></w:pPr></w:style>
+</w:styles>"#
+        )
+        .as_bytes(),
+    )?;
+    add(
+        "word/numbering.xml",
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:numbering xmlns:w="{WORD_NS}">
+<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum>
+<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>
+<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+<w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>
+</w:numbering>"#
+        )
+        .as_bytes(),
+    )?;
+    add(
+        "word/footnotes.xml",
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:footnotes xmlns:w="{WORD_NS}">
+<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
+<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> A footnote.</w:t></w:r></w:p></w:footnote>
+</w:footnotes>"#
+        )
+        .as_bytes(),
+    )?;
+    add("word/media/dot.png", &png_dot())?;
+    let p = |style: &str, runs: &str| {
+        let style =
+            if style.is_empty() { String::new() } else { format!("<w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr>") };
+        format!("<w:p>{style}{runs}</w:p>")
+    };
+    let t = |text: &str| format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>");
+    let item = |num: u32, text: &str| {
+        format!(
+            "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"{num}\"/></w:numPr></w:pPr>{}</w:p>",
+            t(text)
+        )
+    };
+    let picture = r#"<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="914400" cy="914400"/><wp:docPr id="1" name="Picture 1" descr="A dot"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:blipFill><a:blip r:embed="rId4"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#;
+    let body = [
+        p("Title", &t("A Folio Word Sample")),
+        p("", &t("Front matter.")),
+        p("Heading1", &t("Opening")),
+        p(
+            "",
+            &format!(
+                "{}<w:r><w:rPr><w:b/></w:rPr><w:t>bold</w:t></w:r>{}<w:r><w:rPr><w:i/></w:rPr><w:t>italic</w:t></w:r>{}",
+                t("Some "),
+                t(" and "),
+                t(" text")
+            ),
+        ),
+        item(1, "First point"),
+        item(1, "Second point"),
+        item(2, "Step"),
+        format!(
+            "<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val=\"2\"/></w:tcPr>{}</w:tc></w:tr><w:tr><w:tc>{}</w:tc><w:tc>{}</w:tc></w:tr></w:tbl>",
+            p("", &t("Wide")),
+            p("", &t("Left")),
+            p("", &t("Right"))
+        ),
+        p("", picture),
+        p(
+            "",
+            &format!(
+                "{}<w:hyperlink r:id=\"rId5\">{}</w:hyperlink>{}<w:hyperlink w:anchor=\"End\">{}</w:hyperlink><w:r><w:footnoteReference w:id=\"1\"/></w:r><w:del><w:r><w:delText>deleted</w:delText></w:r></w:del>",
+                t("See "),
+                t("a link"),
+                t(" and "),
+                t("the end")
+            ),
+        ),
+        p("Heading2", &t("A detail")),
+        p("", &t("Detail text.")),
+        p("Heading1", &t("Closing")),
+        p("", &format!("<w:bookmarkStart w:id=\"0\" w:name=\"End\"/>{}<w:bookmarkEnd w:id=\"0\"/>", t("The end."))),
+    ]
+    .concat();
+    add(
+        "word/document.xml",
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="{WORD_NS}" xmlns:r="{RELS_NS}"><w:body>{body}<w:sectPr/></w:body></w:document>"#
+        )
+        .as_bytes(),
+    )?;
+    zip.finish()?;
+    Ok(())
+}
+
+const ODF_NAMESPACES: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.3""#;
+
+fn write_odf_package(path: &Path, files: &[(&str, Vec<u8>)]) -> std::io::Result<()> {
+    let mut zip = ZipWriter::new(File::create(path)?);
+    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    zip.start_file("mimetype", stored)?;
+    zip.write_all(b"application/vnd.oasis.opendocument.text")?;
+    for (name, bytes) in files {
+        zip.start_file(*name, deflated)?;
+        zip.write_all(bytes)?;
+    }
+    zip.finish()?;
+    Ok(())
+}
+
+/// An OpenDocument text: "Opening" (level 1, with styled spans and spaces,
+/// a centred paragraph, a bulleted and a numbered list, a table with a
+/// spanned cell, a picture, an external link, a link to the bookmark "End"
+/// and a footnote), "A detail" (level 2) and "Closing" (level 1, holding the
+/// bookmark).
+pub fn write_odt(path: &Path) -> std::io::Result<()> {
+    let content = format!(
+        r##"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content {ODF_NAMESPACES}>
+<office:automatic-styles>
+<style:style style:name="P1" style:family="paragraph"><style:paragraph-properties fo:text-align="center"/></style:style>
+<style:style style:name="T1" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style>
+<style:style style:name="T2" style:family="text"><style:text-properties fo:font-style="italic"/></style:style>
+<text:list-style style:name="L1"><text:list-level-style-bullet text:level="1" text:bullet-char="•"/></text:list-style>
+<text:list-style style:name="L2"><text:list-level-style-number text:level="1" style:num-format="1"/></text:list-style>
+</office:automatic-styles>
+<office:body><office:text>
+<text:h text:outline-level="1">Opening</text:h>
+<text:p>Some <text:span text:style-name="T1">bold</text:span> and <text:span text:style-name="T2">italic</text:span> text,<text:s text:c="2"/>spaced</text:p>
+<text:p text:style-name="P1">Centred</text:p>
+<text:list text:style-name="L1"><text:list-item><text:p>First point</text:p></text:list-item><text:list-item><text:p>Second point</text:p></text:list-item></text:list>
+<text:list text:style-name="L2"><text:list-item><text:p>Step</text:p></text:list-item></text:list>
+<table:table><table:table-column table:number-columns-repeated="2"/>
+<table:table-row><table:table-cell table:number-columns-spanned="2"><text:p>Wide</text:p></table:table-cell><table:covered-table-cell/></table:table-row>
+<table:table-row><table:table-cell><text:p>Left</text:p></table:table-cell><table:table-cell><text:p>Right</text:p></table:table-cell></table:table-row>
+</table:table>
+<text:p><draw:frame draw:name="Dot" svg:width="1in" svg:height="1in"><draw:image xlink:href="Pictures/dot.png" xlink:type="simple"/><svg:desc>A dot</svg:desc></draw:frame></text:p>
+<text:p>See <text:a xlink:type="simple" xlink:href="https://example.com/">a link</text:a> and <text:a xlink:type="simple" xlink:href="#End">the end</text:a><text:note text:id="ftn1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>A footnote.</text:p></text:note-body></text:note></text:p>
+<text:h text:outline-level="2">A detail</text:h>
+<text:p>Detail text.</text:p>
+<text:h text:outline-level="1">Closing</text:h>
+<text:p><text:bookmark text:name="End"/>The end.</text:p>
+</office:text></office:body>
+</office:document-content>"##
+    );
+    let meta = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-meta {ODF_NAMESPACES}><office:meta><dc:title>A Folio OpenDocument Sample</dc:title><dc:creator>Folio</dc:creator><dc:language>en-GB</dc:language></office:meta></office:document-meta>"#
+    );
+    let manifest = br#"<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">
+<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>
+<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+<manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>
+<manifest:file-entry manifest:full-path="Pictures/dot.png" manifest:media-type="image/png"/>
+</manifest:manifest>"#;
+    write_odf_package(
+        path,
+        &[
+            ("META-INF/manifest.xml", manifest.to_vec()),
+            ("content.xml", content.into_bytes()),
+            ("meta.xml", meta.into_bytes()),
+            ("Pictures/dot.png", png_dot()),
+        ],
+    )
+}
+
+/// An OpenDocument text whose manifest marks its content as encrypted with a password.
+pub fn write_locked_odt(path: &Path) -> std::io::Result<()> {
+    let manifest = br#"<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">
+<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>
+<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml" manifest:size="1200"><manifest:encryption-data manifest:checksum-type="SHA1/1K" manifest:checksum="AAAA"><manifest:algorithm manifest:algorithm-name="http://www.w3.org/2001/04/xmlenc#aes256-cbc" manifest:initialisation-vector="AAAA"/></manifest:encryption-data></manifest:file-entry>
+</manifest:manifest>"#;
+    write_odf_package(path, &[("META-INF/manifest.xml", manifest.to_vec()), ("content.xml", vec![0x8f; 64])])
+}
+
+/// A Rich Text Format document: "Opening" (heading 1 by outline level,
+/// with formatting, Windows-1252 and Cyrillic text, a `\u` character outside
+/// the BMP, hidden text, a centred paragraph, a table, a PNG picture, a
+/// link, a link to the bookmark "End", a footnote and superscript), "A
+/// detail" (a style named "heading 2") and "Closing" (holding the
+/// bookmark). A header is left out.
+pub fn write_rtf(path: &Path) -> std::io::Result<()> {
+    let hex: String = png_dot().iter().map(|b| format!("{b:02x}")).collect();
+    let rtf = format!(
+        r#"{{\rtf1\ansi\ansicpg1252\deff0\uc1
+{{\fonttbl{{\f0\froman Times New Roman;}}{{\f1\fswiss\fcharset204 Arial;}}{{\f2\fnil\fcharset2 Symbol;}}}}
+{{\colortbl;\red0\green0\blue0;}}
+{{\stylesheet{{\s0 Normal;}}{{\s1\outlinelevel0 heading 1;}}{{\s2 heading 2;}}}}
+{{\info{{\title A Folio RTF Sample}}{{\author Folio}}}}
+{{\header\pard Header text\par}}
+\pard\s1 Opening\par
+\pard Some {{\b bold}} and {{\i italic}} text \emdash  caf\'e9 \ldblquote quoted\rdblquote  {{\f1 \'ef\'f0\'e8\'e2\'e5\'f2}} \u-10179?\u-8704?\par
+\pard\qc Centred{{\v  Hidden}}\par
+\trowd\cellx3000\cellx6000\pard\intbl Left\cell Right\cell\row
+\pard {{\*\shppict{{\pict\pngblip\picw2\pich2\picwgoal1440\pichgoal1440
+{hex}
+}}}}{{\nonshppict{{\pict\wmetafile8\picw2\pich2 0100}}}}\par
+\pard See {{\field{{\*\fldinst{{HYPERLINK "https://example.com/"}}}}{{\fldrslt{{a link}}}}}} and {{\field{{\*\fldinst{{HYPERLINK \\l "End"}}}}{{\fldrslt{{the end}}}}}}{{\super\chftn}}{{\footnote\pard\plain{{\super\chftn}} A footnote.}}\par
+\pard E = mc{{\super 2}}\par
+\pard\s2 A detail\par
+\pard Detail text.\par
+\pard\s1 Closing\par
+\pard{{\*\bkmkstart End}}The end.{{\*\bkmkend End}}\par
+}}"#
+    );
+    std::fs::write(path, rtf)
+}

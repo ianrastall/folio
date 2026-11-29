@@ -22,6 +22,7 @@ sevenz-rust2.workspace = true
 tar.workspace = true
 unrar.workspace = true
 djvu-rs.workspace = true
+libchm.workspace = true
 windows.workspace = true
 zip.workspace = true
 

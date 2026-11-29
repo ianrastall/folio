@@ -85,6 +85,17 @@ img { max-width: 100%; }
 .fb2 .poem { margin: 1em 0 1em 2em; }
 .fb2 .stanza { margin-bottom: 1em; }
 .fb2 .notes section { margin-bottom: 1em; }
+.doc table { border-collapse: collapse; margin: 1em 0; }
+.doc td { border: 1px solid color-mix(in srgb, currentColor 35%, transparent); padding: 0.2em 0.5em; vertical-align: top; }
+.doc td p, .doc li p { margin: 0; }
+.doc li.nested { list-style: none; }
+.doc .title { text-align: center; }
+.doc .subtitle { text-align: center; font-style: italic; }
+.doc .textbox { display: block; margin: 0.5em 0; padding: 0 0.75em; border-left: 3px solid color-mix(in srgb, currentColor 35%, transparent); }
+.doc .notes { font-size: 0.9em; }
+.doc .note { margin: 0 0 0.5em; }
+.doc .note p { display: inline; margin: 0; }
+.doc .noteref, .doc .noteback { text-decoration: none; }
 ";
 
 /// Escapes text for XHTML content and attribute values.

@@ -43,7 +43,7 @@ third-party components, each under its own license.
 
 ## Compiled into folio_ffi.dll (Rust crates)
 
-DjVu books are read by djvu-rs and its djvu-* crates (Lev Matyushkin, MIT).
+DjVu books are read by djvu-rs and its djvu-* crates (Lev Matyushkin, MIT). CHM help files are read by libchm (MIT).
 
 
 | Crate | License |
@@ -52,7 +52,7 @@ DjVu books are read by djvu-rs and its djvu-* crates (Lev Matyushkin, MIT).
 | adler2 | 0BSD OR MIT OR Apache-2.0 |
 | aho-corasick, byteorder-lite, memchr | Unlicense OR MIT |
 | bytemuck, safe_arch, wide | Zlib OR Apache-2.0 OR MIT |
-| bytes, color_quant, djvu-bitmap, djvu-bzz, djvu-iff, djvu-iw44, djvu-jb2, djvu-pixmap, djvu-rs, djvu-zp, pulldown-cmark, pulldown-cmark-escape, simd-adler32, zip, zmij | MIT |
+| bytes, color_quant, djvu-bitmap, djvu-bzz, djvu-iff, djvu-iw44, djvu-jb2, djvu-pixmap, djvu-rs, djvu-zp, libchm, pulldown-cmark, pulldown-cmark-escape, simd-adler32, zip, zmij | MIT |
 | encoding_rs | (Apache-2.0 OR MIT) AND BSD-3-Clause |
 | libloading | ISC |
 | lzma-rust2, prost, prost-derive, sevenz-rust2 | Apache-2.0 |

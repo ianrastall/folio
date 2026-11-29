@@ -90,6 +90,10 @@ pub enum Format {
     Kindle,
     Djvu,
     Xps,
+    Word,
+    OpenDocument,
+    Rtf,
+    Chm,
 }
 
 impl Format {

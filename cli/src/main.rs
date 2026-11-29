@@ -188,6 +188,9 @@ fn write_fixtures(folder: &Path) -> Result<(), String> {
     write("sample.mobi", fixtures::write_mobi(&folder.join("sample.mobi"), false))?;
     write("sample.djvu", fixtures::write_djvu(&folder.join("sample.djvu")))?;
     write("sample.xps", fixtures::write_xps(&folder.join("sample.xps")))?;
+    write("sample.docx", fixtures::write_docx(&folder.join("sample.docx")))?;
+    write("sample.odt", fixtures::write_odt(&folder.join("sample.odt")))?;
+    write("sample.rtf", fixtures::write_rtf(&folder.join("sample.rtf")))?;
     write("sample.pdf", fixtures::write_pdf(&folder.join("sample.pdf")))?;
     write("long.pdf", fixtures::write_long_pdf(&folder.join("long.pdf"), 240))?;
     Ok(())

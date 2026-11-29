@@ -4,12 +4,17 @@
 //! [`FORMATS`], a case in [`detect`] where the extension alone is not
 //! enough, and a case in [`load`].
 
+mod chm;
 mod comic;
+mod composer;
 mod djvu;
+mod docx;
 mod fb2;
 mod memory;
 mod mobi;
+mod odt;
 mod plain;
+mod rtf;
 mod web;
 mod xps;
 
@@ -48,6 +53,22 @@ pub const FORMATS: &[FormatInfo] = &[
     },
     FormatInfo { format: Format::Djvu, key: "djvu", name: "DjVu", extensions: &["djvu", "djv"], layout: Layout::Paged },
     FormatInfo { format: Format::Xps, key: "xps", name: "XPS", extensions: &["xps", "oxps"], layout: Layout::Paged },
+    FormatInfo {
+        format: Format::Word,
+        key: "docx",
+        name: "Word",
+        extensions: &["docx", "docm", "dotx", "dotm"],
+        layout: Layout::Reflowable,
+    },
+    FormatInfo {
+        format: Format::OpenDocument,
+        key: "odt",
+        name: "OpenDocument",
+        extensions: &["odt", "ott", "fodt"],
+        layout: Layout::Reflowable,
+    },
+    FormatInfo { format: Format::Rtf, key: "rtf", name: "RTF", extensions: &["rtf"], layout: Layout::Reflowable },
+    FormatInfo { format: Format::Chm, key: "chm", name: "CHM", extensions: &["chm"], layout: Layout::Reflowable },
     FormatInfo {
         format: Format::Fb2,
         key: "fb2",
@@ -129,6 +150,15 @@ pub fn detect(path: &Path) -> Result<Format> {
     if head.starts_with(b"AT&TFORM") {
         return Ok(Format::Djvu);
     }
+    if head.starts_with(b"ITSF") {
+        return Ok(Format::Chm);
+    }
+    if head.trim_ascii_start().starts_with(b"{\\rtf") {
+        return Ok(Format::Rtf);
+    }
+    if head.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
+        return Err(compound_file(path));
+    }
     if head.starts_with(b"PK\x03\x04") {
         return classify_zip(path);
     }
@@ -152,6 +182,9 @@ pub fn detect(path: &Path) -> Result<Format> {
     if text.contains("<fictionbook") {
         return Ok(Format::Fb2);
     }
+    if text.contains("<office:document") && text.contains("opendocument.text") {
+        return Ok(Format::OpenDocument);
+    }
     match by_extension(path) {
         Some(format) => Ok(format),
         None if text.trim_start_matches('\u{feff}').trim_start().starts_with("<!doctype html")
@@ -174,6 +207,34 @@ fn unsupported(path: &Path) -> Error {
     Error::new(ErrorKind::Unsupported, format!("Folio cannot open {what}. It opens {} books.", names()))
 }
 
+/// An OLE compound file: an Office document protected with a password or
+/// rights management (an `EncryptedPackage` stream), or a Word 97–2003
+/// document, which Folio does not read.
+fn compound_file(path: &Path) -> Error {
+    let mut bytes = Vec::new();
+    if let Ok(file) = File::open(path) {
+        let _ = file.take(32 * 1024 * 1024).read_to_end(&mut bytes);
+    }
+    let utf16 = |name: &str| name.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+    let contains = |name: &str| {
+        let needle = utf16(name);
+        bytes.windows(needle.len()).any(|w| w == needle.as_slice())
+    };
+    if contains("EncryptedPackage") {
+        Error::new(
+            ErrorKind::Password,
+            "This document is protected with a password or rights management, which Folio cannot open. Open it in Word.",
+        )
+    } else if contains("WordDocument") {
+        Error::new(
+            ErrorKind::Unsupported,
+            "This is a Word 97–2003 document (.doc), which Folio cannot open. Open it in Word or LibreOffice and save it as .docx, then open that.",
+        )
+    } else {
+        Error::new(ErrorKind::Unsupported, format!("Folio cannot open this file. It opens {} books.", names()))
+    }
+}
+
 /// ZIP packages: EPUB, and protected packages that are recognised in order
 /// to say so.
 fn classify_zip(path: &Path) -> Result<Format> {
@@ -193,6 +254,30 @@ fn classify_zip(path: &Path) -> Result<Format> {
         || entries.iter().any(|n| n.eq_ignore_ascii_case("META-INF/container.xml"))
     {
         return Ok(Format::Epub);
+    }
+    // OpenDocument: text is read; spreadsheets and presentations are not books.
+    let mimetype = mimetype.trim();
+    if mimetype.starts_with("application/vnd.oasis.opendocument.text") {
+        return Ok(Format::OpenDocument);
+    }
+    if mimetype.starts_with("application/vnd.oasis.opendocument.") {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "This OpenDocument file is not a text document (it may be a spreadsheet or presentation), which Folio cannot open.",
+        ));
+    }
+    // Office Open XML: Word documents are read; workbooks and presentations are not books.
+    if entries.iter().any(|n| n.eq_ignore_ascii_case("[Content_Types].xml")) {
+        let has = |folder: &str| entries.iter().any(|n| n.to_ascii_lowercase().starts_with(folder));
+        if has("word/") {
+            return Ok(Format::Word);
+        }
+        if has("xl/") || has("ppt/") {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "This is an Excel workbook or PowerPoint presentation, which Folio cannot open.",
+            ));
+        }
     }
     // XPS and OpenXPS: a fixed document sequence, possibly stored in pieces.
     if entries.iter().any(|n| n.to_ascii_lowercase().contains(".fdseq")) {
@@ -225,6 +310,10 @@ pub fn load(format: Format, path: &Path, id: u64, engines: &Engines) -> Result<L
         Format::Kindle => mobi::load(path),
         Format::Djvu => djvu::load(path),
         Format::Xps => xps::load(path),
+        Format::Word => docx::load(path),
+        Format::OpenDocument => odt::load(path),
+        Format::Rtf => rtf::load(path),
+        Format::Chm => chm::load(path),
         Format::Comic => {
             let mut head = [0u8; 512];
             let read = File::open(path)
@@ -340,7 +429,10 @@ mod tests {
             assert_eq!(info.format.layout(), info.layout);
             assert_eq!(FORMATS.iter().filter(|f| f.format == info.format).count(), 1);
         }
-        assert_eq!(names(), "EPUB, PDF, Kindle, DjVu, XPS, FB2, comic book, text, HTML and Markdown");
+        assert_eq!(
+            names(),
+            "EPUB, PDF, Kindle, DjVu, XPS, Word, OpenDocument, RTF, CHM, FB2, comic book, text, HTML and Markdown"
+        );
     }
 
     #[test]
@@ -456,5 +548,34 @@ mod tests {
         }
         assert!(pages.render(2, 10, 10).is_err());
         drop(book);
+    }
+
+    #[test]
+    fn detects_office_documents_by_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let docx = dir.path().join("word.bin");
+        fixtures::write_docx(&docx).unwrap();
+        let odt = dir.path().join("odt.bin");
+        fixtures::write_odt(&odt).unwrap();
+        let rtf = dir.path().join("rtf.bin");
+        fixtures::write_rtf(&rtf).unwrap();
+        assert_eq!(detect(&docx).unwrap(), Format::Word);
+        assert_eq!(detect(&odt).unwrap(), Format::OpenDocument);
+        assert_eq!(detect(&rtf).unwrap(), Format::Rtf);
+
+        // OLE compound files: a protected Office document, and a Word 97–2003 one.
+        let compound = |name: &str, stream: &str| {
+            let mut bytes = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+            bytes.resize(512, 0);
+            bytes.extend(stream.encode_utf16().flat_map(u16::to_le_bytes));
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            detect(&path).unwrap_err()
+        };
+        let locked = compound("locked.docx", "EncryptedPackage");
+        assert_eq!(locked.kind, ErrorKind::Password);
+        let legacy = compound("old.doc", "WordDocument");
+        assert_eq!(legacy.kind, ErrorKind::Unsupported);
+        assert!(legacy.message.contains("Word 97–2003"), "{}", legacy.message);
     }
 }

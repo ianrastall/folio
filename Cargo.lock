@@ -389,7 +389,7 @@ checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
 
 [[package]]
 name = "folio-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "flate2",
@@ -398,7 +398,7 @@ dependencies = [
 
 [[package]]
 name = "folio_core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64",
  "chardetng",
@@ -406,6 +406,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "image",
+ "libchm",
  "libloading",
  "pulldown-cmark",
  "roxmltree",
@@ -421,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "folio_ffi"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "folio_core",
  "prost",
@@ -571,6 +572,16 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "libchm"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "474e241c4bcbfe250a9b5658ae1844eb81c868c812fda38e926305facf046725"
+dependencies = [
+ "bitflags",
+ "thiserror",
+]
 
 [[package]]
 name = "libloading"

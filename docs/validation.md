@@ -1,5 +1,26 @@
 # Validation
 
+## 0.7.0 (29 November 2026): Word, OpenDocument, RTF and CHM
+
+- Rust tests: 66 in the core, 3 at the ABI.
+  - Generated Word, OpenDocument and RTF documents are each read end to end. The tests cover title and author, headings in Contents with the documents split at chapter level, and bold and italic. They also cover alignment, bulleted and numbered lists, a table with a spanned cell, a picture with its width, an external link, a link to a bookmark in another document and a footnote. The Word test also checks that a tracked deletion is left out.
+  - The RTF test also covers Windows-1252 bytes, Cyrillic bytes in a font's character set, a `\u` surrogate pair, hidden text, superscript and a skipped header.
+  - A password-protected OpenDocument, a protected Office file and a Word 97–2003 file are each refused with their own message.
+  - Word, OpenDocument and RTF files are recognised by their content when they have another extension.
+  - CHM tests cover sitemap parsing (nesting, groups without pages, comments, `ms-its:` links), `#SYSTEM` records, page decoding and locale code pages.
+- Real files:
+  - Word: a 52 KB technical reference (numbered sections, tables, 27 Contents entries) and a 3.7 MB book of chess crosstables. The book's document part is 142 MB; it opens in about 2.4 s with 2,330 Contents entries in 37 documents.
+  - OpenDocument: a 42-heading report with one title heading above its chapters. It is now split into 9 documents at chapter level, and its language comes from the default style.
+  - RTF: licence agreements written by Word (Dell, ChessBase, Microsoft Speech), with their title and author.
+  - CHM: 7-Zip, IrfanView, the Spanish ChessTool PGN help, a Polish FastStone help (Windows-1250) and a Windows MMC help.
+- Fixed while testing:
+  - A numbered list straight after a bulleted one was merged into it.
+  - The Polish Contents showed `&iquest;` for "ż". Latin-1 entity names are now read through the help file's code page.
+  - Tables had no borders.
+  - An item holding only a sub-list showed an empty bullet.
+  - A lone title heading kept the whole text in one document.
+- Not tested on real files: DOCX with endnotes or strict OOXML, flat FODT, RTF with pictures or footnotes, and CHM with a non-Latin title.
+
 ## 0.6.0 (29 November 2026): DjVu and XPS
 
 - Rust tests: 52 in the core, 3 at the ABI. A generated two-page DjVu book (bundled, with title, author, bookmarks and a text layer of word boxes) is recognised by content under another extension, read end to end, drawn at half and 1.5× size with its words in place, searched across words and lines, and selected by word. Text-layer search and selection, bookmark targets, the drawing-size rule and the indirect-file folder rule have unit tests. A generated XPS document (outline, link targets, core properties) is recognised as a ZIP with a `.fdseq` part, read, and drawn by Windows at half size, pixel-checked on both pages.
