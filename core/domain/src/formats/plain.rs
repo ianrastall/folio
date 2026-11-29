@@ -44,6 +44,12 @@ pub fn load(path: &Path) -> Result<Loaded> {
     Ok(build(&title, &authors, &language, &blocks(body), italics))
 }
 
+/// A book from text already decoded (PalmDOC's, for one).
+pub(super) fn from_text(title: &str, authors: &str, language: &str, text: &str) -> Loaded {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    build(title, authors, language, &blocks(&text), false)
+}
+
 /// Splits off a Project Gutenberg header and licence: (header, body).
 fn gutenberg(text: &str) -> (&str, &str) {
     let start = text.find("*** START OF").or_else(|| text.find("***START OF"));

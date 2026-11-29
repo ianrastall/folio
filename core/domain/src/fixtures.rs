@@ -266,6 +266,107 @@ pub fn write_adept_pdf(path: &Path) -> std::io::Result<()> {
     std::fs::write(path, protected)
 }
 
+/// A 1 × 1 PNG.
+const PNG: [u8; 67] = [
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49,
+    0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00,
+    0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+/// A legacy (MOBI 6) Kindle book: three documents split at page breaks, a
+/// contents page named by the guide with `filepos` links, a `recindex`
+/// image and Windows-1252 text. With `drm`, the encryption field is set.
+pub fn write_mobi(path: &Path, drm: bool) -> std::io::Result<()> {
+    // Positions are filled in after the text is laid out, at fixed width.
+    let template = "<html><head><guide><reference type=\"toc\" title=\"Contents\" filepos=@TOC@ /></guide></head><body>\
+        @@TOC<p>Contents</p><p><a filepos=@ONE@>Chapter One</a></p><p><a filepos=@TWO@>Chapter Two</a></p>\
+        <mbp:pagebreak/>@@ONE<h1>Chapter One</h1><p>A caf\u{e9} by the river.</p><p><img recindex=\"00001\" /></p>\
+        <mbp:pagebreak/>@@TWO<h2>Chapter Two</h2><p>The end.</p></body></html>";
+    let marker_at = |marker: &str| {
+        let shown =
+            template.replace("@TOC@", "0000000000").replace("@ONE@", "0000000000").replace("@TWO@", "0000000000");
+        let before = &shown[..shown.find(marker).expect("marker")];
+        // Earlier markers are removed from the final text.
+        let earlier = ["@@TOC", "@@ONE", "@@TWO"].iter().filter(|m| before.contains(**m)).count() * 5;
+        before.len() - earlier
+    };
+    let text = template
+        .replace("@TOC@", &format!("{:010}", marker_at("@@TOC")))
+        .replace("@ONE@", &format!("{:010}", marker_at("@@ONE")))
+        .replace("@TWO@", &format!("{:010}", marker_at("@@TWO")))
+        .replace("@@TOC", "")
+        .replace("@@ONE", "")
+        .replace("@@TWO", "");
+    let (bytes, _, _) = encoding_rs::WINDOWS_1252.encode(&text);
+    let text: Vec<u8> = bytes.into_owned();
+    let text_records: Vec<&[u8]> = text.chunks(4096).collect();
+
+    let mut exth = Vec::new();
+    let mut exth_records = 0u32;
+    for (kind, value) in [(100u32, "Ada Writer"), (503, "A Mobi Sample")] {
+        exth.extend_from_slice(&kind.to_be_bytes());
+        exth.extend_from_slice(&(value.len() as u32 + 8).to_be_bytes());
+        exth.extend_from_slice(value.as_bytes());
+        exth_records += 1;
+    }
+    let mut exth_block = b"EXTH".to_vec();
+    exth_block.extend_from_slice(&(exth.len() as u32 + 12).to_be_bytes());
+    exth_block.extend_from_slice(&exth_records.to_be_bytes());
+    exth_block.extend_from_slice(&exth);
+    while !exth_block.len().is_multiple_of(4) {
+        exth_block.push(0);
+    }
+
+    let name = b"A Mobi Sample";
+    let mut record0 = vec![0u8; 16 + 0xE8];
+    let put16 = |r: &mut Vec<u8>, at: usize, v: u16| r[at..at + 2].copy_from_slice(&v.to_be_bytes());
+    let put32 = |r: &mut Vec<u8>, at: usize, v: u32| r[at..at + 4].copy_from_slice(&v.to_be_bytes());
+    put16(&mut record0, 0, 1); // no compression
+    put32(&mut record0, 4, text.len() as u32);
+    put16(&mut record0, 8, text_records.len() as u16);
+    put16(&mut record0, 10, 4096);
+    put16(&mut record0, 12, if drm { 2 } else { 0 });
+    record0[16..20].copy_from_slice(b"MOBI");
+    put32(&mut record0, 20, 0xE8);
+    put32(&mut record0, 24, 2);
+    put32(&mut record0, 28, 1252);
+    put32(&mut record0, 36, 6);
+    for at in (40..0x50).step_by(4).chain([0x50, 0xF4, 0x70]) {
+        put32(&mut record0, at, 0xFFFF_FFFF);
+    }
+    let name_offset = 16 + 0xE8 + exth_block.len();
+    put32(&mut record0, 0x54, name_offset as u32);
+    put32(&mut record0, 0x58, name.len() as u32);
+    put32(&mut record0, 0x6C, 1 + text_records.len() as u32);
+    put32(&mut record0, 0x74, 0);
+    put32(&mut record0, 0x80, 0x40);
+    record0.extend_from_slice(&exth_block);
+    record0.extend_from_slice(name);
+    record0.extend_from_slice(&[0, 0, 0, 0]);
+
+    let mut records: Vec<Vec<u8>> = vec![record0];
+    records.extend(text_records.iter().map(|r| r.to_vec()));
+    records.push(PNG.to_vec());
+    records.push(b"\xE9\x8E\x0D\x0A".to_vec());
+
+    let mut out = vec![0u8; 78];
+    out[..name.len()].copy_from_slice(name);
+    out[60..68].copy_from_slice(b"BOOKMOBI");
+    out[76..78].copy_from_slice(&(records.len() as u16).to_be_bytes());
+    let mut offset = 78 + records.len() * 8 + 2;
+    for (i, record) in records.iter().enumerate() {
+        out.extend_from_slice(&(offset as u32).to_be_bytes());
+        out.extend_from_slice(&[0, 0, 0, i as u8]);
+        offset += record.len();
+    }
+    out.extend_from_slice(&[0, 0]);
+    for record in &records {
+        out.extend_from_slice(record);
+    }
+    std::fs::write(path, out)
+}
+
 /// A long PDF of `count` US Letter pages with an outline entry every ten pages.
 pub fn write_long_pdf(path: &Path, count: usize) -> std::io::Result<()> {
     let pages: Vec<PdfPage> = (0..count)

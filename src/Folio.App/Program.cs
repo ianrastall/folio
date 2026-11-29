@@ -8,16 +8,31 @@ namespace Jupiter.Folio.App;
 
 public static partial class Program
 {
-    // One instance per user session, so two processes never write the same
-    // library. The installer checks the same mutex to ask for Folio to be
-    // closed first.
-    private const string InstanceMutexName = @"Local\Folio.SingleInstance";
+    // One instance per data folder, so two processes never write the same
+    // library. The installer checks the default folder's mutex to ask for
+    // Folio to be closed first. A copy started with --data (development and
+    // tests) is a separate instance and never hands its books to the
+    // reader's own Folio.
+    private static readonly string InstanceSuffix = App.Options.DataDirectory is { } data ? $".{StableHash(Path.GetFullPath(data))}" : "";
+
+    private static readonly string InstanceMutexName = $@"Local\Folio.SingleInstance{InstanceSuffix}";
 
     /// <summary>The identity the taskbar groups and pins Folio under; the installer puts it on the Start shortcut.</summary>
     public const string AppUserModelId = "IanRastall.Folio";
 
     // Per user, so another account's Folio can never receive this one's paths.
-    private static readonly string PipeName = $"Folio.Open.{WindowsIdentity.GetCurrent().User?.Value ?? "user"}";
+    private static readonly string PipeName = $"Folio.Open.{WindowsIdentity.GetCurrent().User?.Value ?? "user"}{InstanceSuffix}";
+
+    /// <summary>FNV-1a of the lower-cased path: the same folder always gives the same name.</summary>
+    private static string StableHash(string text)
+    {
+        ulong hash = 0xcbf29ce484222325;
+        foreach (char c in text.ToLowerInvariant())
+        {
+            hash = (hash ^ c) * 0x100000001b3;
+        }
+        return hash.ToString("x16", System.Globalization.CultureInfo.InvariantCulture);
+    }
 
     [STAThread]
     public static int Main(string[] args)

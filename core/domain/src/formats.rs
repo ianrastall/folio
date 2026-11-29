@@ -7,6 +7,7 @@
 mod comic;
 mod fb2;
 mod memory;
+mod mobi;
 mod plain;
 mod web;
 
@@ -36,6 +37,13 @@ pub struct FormatInfo {
 pub const FORMATS: &[FormatInfo] = &[
     FormatInfo { format: Format::Epub, key: "epub", name: "EPUB", extensions: &["epub"], layout: Layout::Reflowable },
     FormatInfo { format: Format::Pdf, key: "pdf", name: "PDF", extensions: &["pdf"], layout: Layout::Paged },
+    FormatInfo {
+        format: Format::Kindle,
+        key: "mobi",
+        name: "Kindle",
+        extensions: &["mobi", "azw3", "azw", "kf8", "prc", "pdb"],
+        layout: Layout::Reflowable,
+    },
     FormatInfo {
         format: Format::Fb2,
         key: "fb2",
@@ -117,6 +125,18 @@ pub fn detect(path: &Path) -> Result<Format> {
     if head.starts_with(b"PK\x03\x04") {
         return classify_zip(path);
     }
+    // Kindle: a Palm database of type BOOKMOBI (MOBI, AZW, AZW3) or TEXtREAd
+    // (PalmDOC), or Topaz, which is always protected.
+    if matches!(head.get(60..68), Some(b"BOOKMOBI" | b"TEXtREAd")) || head.starts_with(b"TPZ") {
+        return Ok(Format::Kindle);
+    }
+    let extension = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if extension == "kfx" || head.starts_with(b"CONT\x02\x00") {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "This is a KFX book, Amazon's newest Kindle format, which Folio cannot open. Open it in the Kindle app.",
+        ));
+    }
     if comic::kind(head).is_some() {
         // 7z, RAR and TAR archives are opened only as comics.
         return Ok(Format::Comic);
@@ -191,6 +211,7 @@ pub fn load(format: Format, path: &Path, id: u64, engines: &Engines) -> Result<L
         Format::Text => plain::load(path),
         Format::Html => web::load_html(path),
         Format::Markdown => web::load_markdown(path),
+        Format::Kindle => mobi::load(path),
         Format::Comic => {
             let mut head = [0u8; 512];
             let read = File::open(path)
@@ -302,7 +323,7 @@ mod tests {
             assert_eq!(info.format.layout(), info.layout);
             assert_eq!(FORMATS.iter().filter(|f| f.format == info.format).count(), 1);
         }
-        assert_eq!(names(), "EPUB, PDF, FB2, comic book, text, HTML and Markdown");
+        assert_eq!(names(), "EPUB, PDF, Kindle, FB2, comic book, text, HTML and Markdown");
     }
 
     #[test]

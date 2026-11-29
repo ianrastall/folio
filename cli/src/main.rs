@@ -34,6 +34,13 @@ enum Command {
         #[arg(long, default_value_t = 1000)]
         width: u32,
     },
+    /// Writes one file of a reflowable book (a chapter, stylesheet or image) to stdout or a file.
+    Resource {
+        book: PathBuf,
+        /// The file's path inside the book, as the Contents and spine list it.
+        path: String,
+        out: Option<PathBuf>,
+    },
     /// Writes the generated test books into a folder.
     Fixtures { folder: PathBuf },
 }
@@ -59,6 +66,7 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Contents { book } => contents(&core, &book),
         Command::Render { book, page, out, width } => render(&core, &book, page, &out, width),
         Command::Fixtures { folder } => write_fixtures(&folder),
+        Command::Resource { book, path, out } => resource(&core, &book, &path, out.as_deref()),
     };
     let _ = std::fs::remove_dir_all(&scratch);
     outcome
@@ -114,6 +122,25 @@ fn render(core: &Core, book: &Path, page: u32, out: &Path, width: u32) -> Result
     Ok(())
 }
 
+fn resource(core: &Core, book: &Path, path: &str, out: Option<&Path>) -> Result<(), String> {
+    let info = core.open_book(book).map_err(|e| e.message)?;
+    if path == "-" {
+        for item in &info.spine {
+            println!("{}  ({} bytes)", item.path, item.size);
+        }
+        return Ok(());
+    }
+    let (media_type, bytes) = core.read_resource(info.id, path).map_err(|e| e.message)?;
+    match out {
+        Some(out) => {
+            std::fs::write(out, &bytes).map_err(|e| e.to_string())?;
+            println!("{} ({media_type}, {} bytes)", out.display(), bytes.len());
+        }
+        None => std::io::stdout().write_all(&bytes).map_err(|e| e.to_string())?,
+    }
+    Ok(())
+}
+
 fn write_fixtures(folder: &Path) -> Result<(), String> {
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let write = |name: &str, result: std::io::Result<()>| {
@@ -126,6 +153,7 @@ fn write_fixtures(folder: &Path) -> Result<(), String> {
     write("drm.epub", fixtures::write_epub(&folder.join("drm.epub"), fixtures::EpubStyle::Drm))?;
     write("lcp.epub", fixtures::write_epub(&folder.join("lcp.epub"), fixtures::EpubStyle::Lcp))?;
     write("adept.pdf", fixtures::write_adept_pdf(&folder.join("adept.pdf")))?;
+    write("sample.mobi", fixtures::write_mobi(&folder.join("sample.mobi"), false))?;
     write("sample.pdf", fixtures::write_pdf(&folder.join("sample.pdf")))?;
     write("long.pdf", fixtures::write_long_pdf(&folder.join("long.pdf"), 240))?;
     Ok(())

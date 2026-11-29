@@ -2,13 +2,14 @@
 
 A Windows reader for books in many formats. Part of Jupiter.
 
-Folio opens PDF, EPUB, FB2, comic book archives (CBZ, CBR, CB7, CBT), plain text, HTML and Markdown in one window, and remembers your place in every book.
+Folio opens PDF, EPUB, Kindle books (MOBI, AZW3, AZW, PRC), FB2, comic book archives (CBZ, CBR, CB7, CBT), plain text, HTML and Markdown in one window, and remembers your place in every book.
 
 - **PDF**: pages in one continuous column, drawn by PDFium at the display's pixel density. Fit width, fit page or a zoom from 25% to 800%, go to a page, and the book's outline in the Contents pane. Search the whole book (Ctrl+F) with matches listed and highlighted, and select text to copy: drag across a page, or double-click a word.
 - **EPUB** (2 and 3): text laid out as pages, two side by side when the window is wide enough. It follows the app's dark or light theme, with your choice of text size and font. The book's table of contents is in the Contents pane, and links inside the book work.
+- **Kindle books without DRM** (AZW3/KF8, MOBI, AZW, PRC and PalmDOC) are laid out as pages like EPUB, with their own styles, pictures, fonts, links and Contents. Books with Kindle DRM, Topaz and KFX books are named as such; open them in the Kindle app.
 - **FB2** (also zipped as .fb2.zip or .fbz), **text**, **HTML** and **Markdown** are laid out as pages like EPUB. FB2 keeps its sections, poems, epigraphs, notes and pictures. Text files are decoded whatever their encoding, Project Gutenberg's header and licence are set aside, and chapters such as "CHAPTER IV" go in the Contents pane. Markdown headings go in the Contents pane too, and HTML and Markdown show the pictures beside them.
 - **Comic books** (CBZ, CBR, CB7, CBT) show their pages in order ("page2" before "page10"), with the title and writer from ComicInfo.xml when present.
-- **DRM**: Folio does not remove DRM. For a protected book it names the scheme (Adobe, Readium LCP, Apple) and the app that opens it, and offers Windows' Open with dialog.
+- **DRM**: Folio does not remove DRM. For a protected book it names the scheme (Adobe, Readium LCP, Apple, Kindle) and the app that opens it, and offers Windows' Open with dialog.
 - **Library**: the recent books list shows how far you have read; your place is kept even after you clear the list. A moved or renamed book keeps its place too.
 - Folio reopens the last book where you left off. It also appears in Explorer's "Open with" list for every format it reads, without changing your default apps.
 

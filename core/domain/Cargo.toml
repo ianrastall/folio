@@ -15,6 +15,7 @@ serde_json.workspace = true
 base64.workspace = true
 chardetng.workspace = true
 encoding_rs.workspace = true
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 image.workspace = true
 pulldown-cmark.workspace = true
 sevenz-rust2.workspace = true

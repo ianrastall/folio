@@ -87,6 +87,7 @@ pub enum Format {
     Html,
     Markdown,
     Comic,
+    Kindle,
 }
 
 impl Format {

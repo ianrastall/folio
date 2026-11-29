@@ -1,5 +1,17 @@
 # Validation
 
+## 0.5.0 (29 November 2026): Kindle books
+
+- Rust tests: 43 in the core, 3 at the ABI. The new tests cover PalmDOC decompression (literals, back references and space pairs), trailing entries, variable-width numbers, and base 32. They check that anchors resolve from positions (id, aid, start of part), and that `kindle:embed`, `kindle:flow` and `kindle:pos:fid` are rewritten. A generated legacy MOBI book is read end to end: Windows-1252 text, the page-break split, `filepos` links across documents, a `recindex` image, and guide-based Contents. Kindle DRM is refused with the scheme named.
+- Real KF8 (AZW3) books from Standard Ebooks, *Pride and Prejudice* (65 parts) and the illustrated *Alice's Adventures in Wonderland* (21 parts, 6 MB):
+  - Titles, authors and languages are read.
+  - All 85 Contents entries point at ids that exist in their parts.
+  - No `kindle:` links are left in any part.
+  - In the app, the book's own CSS (justification, hyphenation) and the illustrations show, and the title page and chapters page normally.
+  - A first look showed broken images: converted books keep `srcset` pointing at the publisher's original files. `srcset` is now dropped.
+- Also fixed: a test copy of Folio started with `--data` now runs as a separate instance. Before, it handed its book to the reader's own Folio.
+- Not tested on real files: legacy MOBI and joint MOBI/KF8 books (Project Gutenberg was down for maintenance), HUFF/CDIC-compressed books, and Kindle DRM, Topaz and KFX files.
+
 ## 0.4.0 (29 November 2026): FB2, comics, text, HTML, Markdown
 
 - Rust tests: 38 in the core, 3 at the ABI. The new tests cover:
