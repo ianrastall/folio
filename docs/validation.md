@@ -1,5 +1,12 @@
 # Validation
 
+## 0.9.1 (29 November 2026): fit each page
+
+- Two comics with one landscape spread each among portrait pages (*Amazing Spider-Man* 1004, *Batman 2026 Annual*), in the published build:
+  - Fit width: the portrait page before the spread and the spread itself span the same width (78% and 39% zoom shown for each).
+  - Fit page: each portrait page fits the height, and the spread fits the width.
+  - A saved place (page 24, fit page) is restored on that page.
+
 ## 0.9.0 (29 November 2026): search in XPS
 
 - Rust tests: 73 in the core, 3 at the ABI; binding check 19.

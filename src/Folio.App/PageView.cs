@@ -51,7 +51,8 @@ public sealed partial class PageView : UserControl, IReaderView
     private readonly Dictionary<int, Slot> _slots = [];
     private readonly int[] _targets;    // pages the outline points to, ascending
     private double[] _tops = [], _widths = [], _heights = [];
-    private double _scale = 1;
+    /// <summary>Each page's scale: its own in the fit modes, so a landscape spread and a portrait page both fill the view.</summary>
+    private double[] _scales = [];
     private double _zoom;               // 0 fit width, -1 fit page, otherwise a scale
     private Position? _restore;
     private double? _target;            // a vertical offset asked for but not yet reached
@@ -127,7 +128,8 @@ public sealed partial class PageView : UserControl, IReaderView
     public double ZoomSetting => _zoom;
 
     /// <summary>The scale in effect, 1 being the page's printed size.</summary>
-    public double EffectiveScale => _scale;
+    /// <summary>The scale of the page being read.</summary>
+    public double EffectiveScale => _scales.Length == 0 ? 1 : _scales[Math.Clamp(CurrentIndex, 0, _scales.Length - 1)];
 
     public Position? Position
     {
@@ -150,9 +152,9 @@ public sealed partial class PageView : UserControl, IReaderView
     /// <summary>Where the view is, or is about to be.</summary>
     private double Offset => _target ?? _scroll.VerticalOffset;
 
-    public bool CanZoomIn => _scale < MaxScale - 1e-9;
+    public bool CanZoomIn => EffectiveScale < MaxScale - 1e-9;
 
-    public bool CanZoomOut => _scale > ZoomSteps[0] + 1e-9;
+    public bool CanZoomOut => EffectiveScale > ZoomSteps[0] + 1e-9;
 
     // ------------------------------------------------------------------
     // Layout
@@ -166,21 +168,25 @@ public sealed partial class PageView : UserControl, IReaderView
         // Keep the reader's place across a change of size or zoom.
         Position? keep = _laidOut ? Position : _restore;
         var pages = _book.Pages;
-        double widest = pages.Max(p => p.Width) * PointsToDips;
-        double fitWidth = Math.Max(1, _scroll.ViewportWidth - 2 * PageMargin) / widest;
-        int current = (int)Math.Min(keep?.Index ?? 0, (uint)(pages.Count - 1));
-        double fitPage = Math.Min(fitWidth, Math.Max(1, _scroll.ViewportHeight - 2 * Gap) / (pages[current].Height * PointsToDips));
-        _scale = Math.Clamp(_zoom switch { 0 => fitWidth, < 0 => fitPage, _ => _zoom }, MinScale, MaxScale);
+        // Fit width and fit page size every page on its own, so books that
+        // mix sizes (a comic's landscape spreads among portrait pages) show
+        // each page at the width, or whole, in the view. A set zoom is the same for all.
+        double width = Math.Max(1, _scroll.ViewportWidth - 2 * PageMargin);
+        double height = Math.Max(1, _scroll.ViewportHeight - 2 * Gap);
 
         int count = pages.Count;
         _tops = new double[count];
         _widths = new double[count];
         _heights = new double[count];
+        _scales = new double[count];
         double y = PageMargin, maxWidth = 0;
         for (int i = 0; i < count; i++)
         {
-            _widths[i] = Math.Max(1, Math.Round(pages[i].Width * PointsToDips * _scale));
-            _heights[i] = Math.Max(1, Math.Round(pages[i].Height * PointsToDips * _scale));
+            double w = Math.Max(1e-3, pages[i].Width * PointsToDips), h = Math.Max(1e-3, pages[i].Height * PointsToDips);
+            double scale = _zoom switch { 0 => width / w, < 0 => Math.Min(width / w, height / h), _ => _zoom };
+            _scales[i] = Math.Clamp(scale, MinScale, MaxScale);
+            _widths[i] = Math.Max(1, Math.Round(w * _scales[i]));
+            _heights[i] = Math.Max(1, Math.Round(h * _scales[i]));
             _tops[i] = y;
             y += _heights[i] + Gap;
             maxWidth = Math.Max(maxWidth, _widths[i]);
@@ -692,8 +698,8 @@ public sealed partial class PageView : UserControl, IReaderView
     public void Zoom(int direction)
     {
         double next = direction > 0
-            ? ZoomSteps.FirstOrDefault(z => z > _scale + 1e-3, MaxScale)
-            : ZoomSteps.LastOrDefault(z => z < _scale - 1e-3, ZoomSteps[0]);
+            ? ZoomSteps.FirstOrDefault(z => z > EffectiveScale + 1e-3, MaxScale)
+            : ZoomSteps.LastOrDefault(z => z < EffectiveScale - 1e-3, ZoomSteps[0]);
         SetZoom(next);
     }
 
