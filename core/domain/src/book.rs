@@ -114,6 +114,9 @@ pub struct Loaded {
 impl Loaded {
     /// Whether the book's text can be searched and selected.
     pub fn searchable(&self) -> bool {
-        matches!(&self.content, Content::Paged(pages) if pages.searchable())
+        match &self.content {
+            Content::Paged(pages) => pages.searchable(),
+            Content::Reflowable(_) => true,
+        }
     }
 }

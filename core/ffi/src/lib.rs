@@ -151,6 +151,18 @@ pub fn dispatch(core: &Core, req: messages::Request) -> messages::Response {
                 Err(e) => domain_error(id, &e),
             }
         }
+        Some(C::SearchText(q)) => {
+            let options = SearchOptions { match_case: q.match_case, whole_word: q.whole_word };
+            match core.search_text(q.book_id, q.index, &q.query, options) {
+                Ok(hits) => ok(response::Result::TextHits(messages::TextHits {
+                    hits: hits
+                        .into_iter()
+                        .map(|h| messages::TextHit { ordinal: h.ordinal, context: h.context })
+                        .collect(),
+                })),
+                Err(e) => domain_error(id, &e),
+            }
+        }
         Some(C::SelectText(t)) => {
             let from = PagePoint { x: t.from_x, y: t.from_y };
             let to = PagePoint { x: t.to_x, y: t.to_y };

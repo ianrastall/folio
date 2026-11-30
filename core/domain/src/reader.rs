@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::book::{Content, Layout, PageHit, PagePoint, SearchOptions, Selection};
 use crate::formats::{self, Engines, FormatInfo};
 use crate::library::{self, Library, Opened};
+use crate::textsearch::{self, TextHit};
 use crate::{BookInfo, Error, ErrorKind, Position, RecentBook, Result};
 
 /// Book ids are unique in the process, because the PDF engine is shared by every core.
@@ -32,6 +33,8 @@ pub struct Bitmap {
 struct OpenBook {
     path: PathBuf,
     content: Content,
+    /// Reflowable: the reading order's paths.
+    spine: Vec<String>,
 }
 
 pub struct Core {
@@ -84,7 +87,8 @@ impl Core {
         let (size, fingerprint) = library::fingerprint(path).unwrap_or_default();
         let opened = Opened { title: info.title.clone(), authors: info.authors.clone(), format, size, fingerprint };
         info.position = lock(&self.library).record_open(path, opened).map(|p| clamp_position(&info, p));
-        lock(&self.books).insert(id, Arc::new(OpenBook { path: path.to_owned(), content: loaded.content }));
+        let spine = info.spine.iter().map(|item| item.path.clone()).collect();
+        lock(&self.books).insert(id, Arc::new(OpenBook { path: path.to_owned(), content: loaded.content, spine }));
         Ok(info)
     }
 
@@ -129,6 +133,28 @@ impl Core {
     /// search can stop at any page.
     pub fn search_page(&self, id: u64, page: u32, query: &str, options: SearchOptions) -> Result<Vec<PageHit>> {
         self.pages(id)?.search(page, query, options)
+    }
+
+    /// Reflowable books: the matches for `query` in one document of the
+    /// reading order, numbered as the reader page finds them again
+    /// (see [`crate::textsearch`]).
+    pub fn search_text(&self, id: u64, index: u32, query: &str, options: SearchOptions) -> Result<Vec<TextHit>> {
+        let book = self.book(id)?;
+        let Content::Reflowable(resources) = &book.content else {
+            return Err(Error::new(ErrorKind::InvalidArgument, "Paged books are searched page by page."));
+        };
+        let path = book
+            .spine
+            .get(index as usize)
+            .ok_or_else(|| Error::new(ErrorKind::InvalidArgument, format!("The book has no section {}.", index + 1)))?;
+        let (media_type, bytes) = resources.read(path)?;
+        // As a browser reads it: the charset the media type gives, then the document's own.
+        let declared = media_type
+            .split(';')
+            .find_map(|p| p.trim().strip_prefix("charset=").map(|c| c.trim_matches('"').to_owned()))
+            .or_else(|| formats::declared_encoding(&bytes));
+        let markup = formats::decode_markup(&bytes, declared.as_deref());
+        Ok(textsearch::search(&markup, query, options))
     }
 
     /// Paged books: the text between two points on a page.
@@ -199,6 +225,25 @@ mod tests {
         assert!(problem.is_none());
         assert_eq!(recent[0].title, "A Sample Book");
         assert!(recent[0].exists);
+    }
+
+    #[test]
+    fn searches_the_documents_of_a_reflowable_book() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("book.epub");
+        fixtures::write_epub(&path, fixtures::EpubStyle::Epub3).unwrap();
+        let core = Core::new(dir.path(), &dir.path().join("absent-pdfium.dll"));
+        let info = core.open_book(&path).unwrap();
+        assert!(info.searchable);
+        let options = SearchOptions::default();
+        let found: Vec<(u32, usize)> = (0..info.spine.len() as u32)
+            .map(|i| (i, core.search_text(info.id, i, "a SECTION", options).unwrap().len()))
+            .filter(|(_, n)| *n > 0)
+            .collect();
+        assert_eq!(found.len(), 1, "{found:?}");
+        let hits = core.search_text(info.id, found[0].0, "section", options).unwrap();
+        assert!(hits[0].context.contains("A section"), "{:?}", hits[0]);
+        assert!(core.search_text(info.id, info.spine.len() as u32, "x", options).is_err());
     }
 
     #[test]

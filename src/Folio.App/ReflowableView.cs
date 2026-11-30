@@ -68,6 +68,9 @@ public sealed partial class ReflowableView : UserControl, IReaderView
 
     public event Action<string>? Problem;
 
+    /// <summary>The page counted a search's matches in a section (its index and the count).</summary>
+    public event Action<int, int>? MatchesCounted;
+
     /// <summary>A key pressed while the book had focus: key, Ctrl, Shift, Alt.</summary>
     public event Action<VirtualKey, bool, bool, bool>? KeyPressed;
 
@@ -335,6 +338,9 @@ public sealed partial class ReflowableView : UserControl, IReaderView
             case "external":
                 OpenExternal((string?)message["url"]);
                 break;
+            case "matches":
+                MatchesCounted?.Invoke((int?)message["index"] ?? -1, (int?)message["count"] ?? 0);
+                break;
             case "failed":
                 Problem?.Invoke((string?)message["message"] ?? "Part of the book could not be shown.");
                 break;
@@ -416,6 +422,8 @@ public sealed partial class ReflowableView : UserControl, IReaderView
             ["link"] = link,
             ["selection"] = selection,
             ["selectionText"] = selectionText,
+            // Search matches, marked in the accent as on PDF pages.
+            ["accent"] = _accessibility.HighContrast ? selection : Hex(App.Current.Accent.Current),
         };
     }
 
@@ -514,6 +522,23 @@ public sealed partial class ReflowableView : UserControl, IReaderView
         if (entry.HasTarget && entry.Index < _book.Spine.Count)
         {
             Go((int)entry.Index, entry.Fragment.Length > 0 ? new JsonObject { ["fragment"] = entry.Fragment } : new JsonObject { ["fraction"] = 0 });
+        }
+    }
+
+    /// <summary>
+    /// Marks every match of a search in the documents shown from now on, or
+    /// (with null) removes the marks. The page finds matches by the core's
+    /// rule, so <see cref="ShowMatch"/> can name one by its ordinal.
+    /// </summary>
+    public void SetSearch(string? query, bool matchCase, bool wholeWord) =>
+        Post(new JsonObject { ["type"] = "search", ["query"] = query, ["matchCase"] = matchCase, ["wholeWord"] = wholeWord });
+
+    /// <summary>Opens the document at <paramref name="index"/> at the page of its match number <paramref name="ordinal"/>.</summary>
+    public void ShowMatch(int index, int ordinal)
+    {
+        if (index >= 0 && index < _book.Spine.Count)
+        {
+            Post(new JsonObject { ["type"] = "find", ["index"] = index, ["ordinal"] = ordinal });
         }
     }
 

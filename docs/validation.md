@@ -1,5 +1,26 @@
 # Validation
 
+## 0.8.0 (29 November 2026): search in reflowable books
+
+- Rust tests: 70 in the core, 3 at the ABI; binding check 19. New tests cover:
+  - reading a document's body text by the shared rule (head, script, style and template left out; comments, CDATA, named, decimal and Windows-1252 numeric references; soft hyphens; collapsed white space; a document without a body tag);
+  - match counting with match case and whole words;
+  - one-character case folding;
+  - searching every section of an EPUB through `Core`, and through the ABI from C#.
+- The core and the reader page agree on every section, checked with `tests/search_agreement.py`, which runs the search code of `reader.js` in headless Edge. Books and files checked (0 sections differ in each):
+  - Kindle: *Pride and Prejudice* (65 sections, 7,857 matches for "the") and *Alice* (match case).
+  - CHM: 7-Zip (the whole word "archive", and "the"), IrfanView (whole word), the Spanish ChessTool help ("de la", across tags) and the Polish FastStone help.
+  - Word: the Leela report and the stack reference (whole word). OpenDocument: the Leela report (a phrase).
+  - RTF: a Dell licence.
+  - Generated: FB2, EPUB 2 and 3, and MOBI.
+  - Hand-written edge cases in HTML (entities, `noscript`, scripts, templates, `<br>`, attributes containing ">"), plain text (no-break spaces, soft hyphens) and Markdown (code, tables, footnotes, inline HTML).
+- In the app:
+  - *Pride and Prejudice*: "Darcy" (418 matches in 50 sections) opens at the first match after the reading place, with every match on the page marked and the current one underlined.
+  - Find previous steps back across a section, then wraps to the book's last match (section 63, page 3).
+  - A whole-book search takes about 2 s in a Debug build.
+  - The Leela DOCX in the published build: "Leela", 26 matches, listed under Contents headings.
+  - No differences between the page's and the core's counts were logged during testing.
+
 ## 0.7.0 (29 November 2026): Word, OpenDocument, RTF and CHM
 
 - Rust tests: 66 in the core, 3 at the ABI.

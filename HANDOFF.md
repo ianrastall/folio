@@ -1,6 +1,6 @@
 # Folio handoff
 
-Folio 0.7.0, 29 November 2026. Repository `D:/jupiter/folio`, branch `main`.
+Folio 0.8.0, 29 November 2026. Repository `D:/jupiter/folio`, branch `main`.
 
 ## Commands
 
@@ -54,6 +54,7 @@ The minimum OS is Windows 11 24H2 (10.0.26100). The Windows App SDK sets the upg
 - **RTF** (`formats/rtf.rs`): a byte-level reader with a group state stack. Text in the font's character set (font table `\fcharset`) or `\ansicpg`, `\u` with `\uc` fallbacks and surrogate pairs, `\bin` data skipped. Headings from stylesheet names or `\outlinelevel`; `\intbl`/`\cell`/`\row` tables; `\pict` PNG and JPEG (WMF and EMF dropped); HYPERLINK fields (URL or `\l` bookmark); `\bkmkstart`; footnotes as their own flow; hidden text and unused destinations skipped.
 - **CHM** (`formats/chm.rs`): libchm (MIT, pure Rust, LZX). `#SYSTEM` gives the contents file, default topic, title and locale; the `.hhc` sitemap gives Contents and reading order (default topic first; all pages in name order when there is no sitemap). Pages are decoded (BOM, declared charset, valid UTF-8, then the locale's code page) and served as UTF-8 HTML; Latin-1 entity names in sitemaps are read through the code page (help compilers escaped some bytes that way).
 - **Detection**: content first (`%PDF`, `AT&TFORM` for DjVu, `ITSF` for CHM, `{\rtf`, OLE compound files (an `EncryptedPackage` stream: protected Office document; `WordDocument`: Word 97–2003, both refused with a message), ZIP packages classified as EPUB, LCP, OpenDocument text (other OpenDocument kinds refused), Word (other Office packages refused), XPS (a `.fdseq` part), zipped FB2 or comic, 7z/RAR/TAR magic, `<FictionBook`, flat OpenDocument), then extension, then HTML by its doctype.
+- **Search in reflowable books** (`textsearch.rs`, 0.8.0): the shell asks for one section at a time (`SearchText`, on a worker thread); the core reads the section's (X)HTML, takes the text of its body by a fixed rule (script, style, template and head left out; references decoded; soft hyphens dropped; White_Space runs collapsed; one-character case folding; non-overlapping matches) and returns each match's ordinal in the section with its context. `reader.js` applies the same rule to the section's DOM, so a match is shown by (section, ordinal): it loads the section, marks every match with the CSS Custom Highlight API (`folio-match`, and `folio-current` with an underline), and turns to the page of the chosen one. The page reports its count per section and the shell logs any difference from the core's. `tests/search_agreement.py <book> <query>` checks the two agree on every section of a book, running the search code from `reader.js` in headless Edge.
 - **Search and selection (paged books). `book::Pages` has `search` and `select`, with empty defaults for formats without a text layer. PDF implements them with PDFium's text API (`pdf.rs`, `TextLayer`). Positions cross the boundary as fractions of the displayed page, converted through `FPDF_PageToDevice` and `FPDF_DeviceToPage` on a virtual device at 64 units per point, so they hold at any zoom. The shell searches one page per `SearchPage` call on a worker thread, so pages still render in between. Matches stream into the Search pane, and a new search or closing the book stops the old one. Matches and the selection are drawn as translucent accent rectangles in each page's overlay. A selection stays on the page where it started.
 - **PDFium is process-wide.** One engine per process, shared by every `Core`, and book ids are unique across the process, because PDFium keeps global state.
 
@@ -73,7 +74,8 @@ Unpackaged, self-contained (.NET and Windows App SDK bundled), ReadyToRun, x64 o
 
 ## Known limitations and possible next work
 
-- No search in reflowable books (EPUB, FB2, text, HTML, Markdown) yet; PDF selection stays within one page, and there is no Select all.
+- PDF selection stays within one page, and there is no Select all.
+- Reflowable search reads text nodes only, so a phrase split by a tag with no white space beside it (`a<br>b`, `</p><p>`) runs together as "ab". Named character references beyond HTML 4 are not decoded by the core (a browser decodes them), so a section using them may count differently; the shell logs any such difference.
 - Comics: no two-page spreads or right-to-left (manga) order yet; 7z and RAR comics are read into memory (up to 2 GB).
 - Converted documents drop page layout (columns, headers, footers, floating positions) by design. Word: comments, text effects and charts are not shown; vertical cell merges become shorter rows. RTF: WMF/EMF pictures and old-style lists' numbering are not rebuilt. CHM: pages' scripts do not run, and links to other help files do not open.
 - XPS text is not searched (glyph runs are not read). DjVu search highlights are measured from word boxes, so a match inside a word is approximate.

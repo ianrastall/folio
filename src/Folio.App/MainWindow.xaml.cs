@@ -52,6 +52,10 @@ public sealed partial class MainWindow : Window
     private bool _closed, _saveFailed;
     private const int MaxSearchHits = 5000;
     private readonly List<PageView.Hit> _hits = [];
+    /// <summary>Reflowable books: each match's section and its ordinal there.</summary>
+    private readonly List<(int Index, int Ordinal)> _matches = [];
+    /// <summary>Reflowable books: how many matches the core found in each section searched so far.</summary>
+    private readonly Dictionary<int, int> _sectionCounts = [];
     private readonly System.Collections.ObjectModel.ObservableCollection<SearchRow> _searchRows = [];
     private CancellationTokenSource? _searchCancel;
     private int _currentHit = -1;
@@ -183,6 +187,7 @@ public sealed partial class MainWindow : Window
         {
             var reflowable = new ReflowableView(_core, info);
             reflowable.KeyPressed += (key, control, shift, alt) => HandleKey(key, control, shift, alt, inReader: true);
+            reflowable.MatchesCounted += OnMatchesCounted;
             view = reflowable;
         }
         view.PlaceChanged += OnPlaceChanged;
@@ -835,7 +840,7 @@ public sealed partial class MainWindow : Window
     private void ShowEditCommands()
     {
         CopyItem.IsEnabled = _view is ReflowableView || (_view as PageView)?.HasSelection == true;
-        FindNextItem.IsEnabled = FindPreviousItem.IsEnabled = _hits.Count > 0;
+        FindNextItem.IsEnabled = FindPreviousItem.IsEnabled = HitCount > 0;
     }
 
     private async void OnCopy(object sender, RoutedEventArgs e) => await CopyAsync();
@@ -872,8 +877,10 @@ public sealed partial class MainWindow : Window
         ApplySearchPane();
     }
 
-    /// <summary>Paged books with a text layer (PDF): comics have none, and reflowable search is still to come.</summary>
-    private bool Searchable => _view is PageView && _book?.Searchable == true;
+    /// <summary>Reflowable books, and paged books with a text layer (PDF, OCR'd DjVu): comics have none.</summary>
+    private bool Searchable => _view is not null && _book?.Searchable == true;
+
+    private int HitCount => _view is ReflowableView ? _matches.Count : _hits.Count;
 
     /// <summary>Ctrl+F: shows the Search pane and puts the cursor in the Find box.</summary>
     private void OpenSearch()
@@ -905,23 +912,27 @@ public sealed partial class MainWindow : Window
         _searchCancel?.Cancel();
         _searchCancel = null;
         _hits.Clear();
+        _matches.Clear();
+        _sectionCounts.Clear();
         _searchRows.Clear();
         _currentHit = -1;
         SearchProgress.Visibility = Visibility.Collapsed;
         SearchSummary.Text = "";
         SearchStatusText.Text = "";
         (_view as PageView)?.SetHits([], -1);
+        (_view as ReflowableView)?.SetSearch(null, false, false);
         ShowEditCommands();
     }
 
     /// <summary>
-    /// Searches the book page by page in the background, listing matches as
-    /// they are found. The first match at or after the reader's page is shown
-    /// as soon as it is found. A new search, or closing the book, stops this one.
+    /// Searches the book in the background, page by page (paged books) or
+    /// section by section (reflowable books), listing matches as they are
+    /// found. The first match at or after the reader's place is shown as soon
+    /// as it is found. A new search, or closing the book, stops this one.
     /// </summary>
     private async Task SearchAsync(string query)
     {
-        if (_core is null || _book is not { } book || _view is not PageView view)
+        if (_core is null || _book is not { } book || _view is not { } view)
         {
             return;
         }
@@ -934,50 +945,79 @@ public sealed partial class MainWindow : Window
         var cancel = new CancellationTokenSource();
         _searchCancel = cancel;
         bool matchCase = MatchCaseBox.IsChecked == true, wholeWord = WholeWordBox.IsChecked == true;
-        int pages = view.PageCount, start = view.CurrentIndex, pagesWithHits = 0;
+        var pages = view as PageView;
+        var sections = view as ReflowableView;
+        string unit = pages is null ? "section" : "page";
+        int units = pages?.PageCount ?? book.Spine.Count, start = view.CurrentIndex, unitsWithHits = 0;
+        var labels = pages is null ? SectionLabels(book) : null;
+        sections?.SetSearch(query, matchCase, wholeWord);
         bool shown = false, truncated = false, failed = false;
         SearchProgress.Value = 0;
         SearchProgress.Visibility = Visibility.Visible;
-        for (int page = 0; page < pages && !cancel.IsCancellationRequested; page++)
+        for (int index = 0; index < units && !cancel.IsCancellationRequested; index++)
         {
-            IReadOnlyList<PageHit> found;
+            int i = index, before = HitCount;
             try
             {
-                int index = page;
-                found = await Task.Run(() => _core.SearchPage(book.BookId, (uint)index, query, matchCase, wholeWord));
+                if (pages is not null)
+                {
+                    var found = await Task.Run(() => _core.SearchPage(book.BookId, (uint)i, query, matchCase, wholeWord));
+                    if (cancel.IsCancellationRequested || !ReferenceEquals(_view, view))
+                    {
+                        return;
+                    }
+                    foreach (var hit in found)
+                    {
+                        if (_hits.Count >= MaxSearchHits)
+                        {
+                            truncated = true;
+                            break;
+                        }
+                        _hits.Add(new PageView.Hit(i, hit.Rects));
+                        _searchRows.Add(new SearchRow(_hits.Count - 1, i, $"Page {i + 1}", hit.Context));
+                    }
+                    if (found.Count > 0)
+                    {
+                        pages.SetHits(_hits, _currentHit);
+                    }
+                }
+                else
+                {
+                    var found = await Task.Run(() => _core.SearchText(book.BookId, (uint)i, query, matchCase, wholeWord));
+                    if (cancel.IsCancellationRequested || !ReferenceEquals(_view, view))
+                    {
+                        return;
+                    }
+                    _sectionCounts[i] = found.Count;
+                    foreach (var hit in found)
+                    {
+                        if (_matches.Count >= MaxSearchHits)
+                        {
+                            truncated = true;
+                            break;
+                        }
+                        _matches.Add((i, (int)hit.Ordinal));
+                        _searchRows.Add(new SearchRow(_matches.Count - 1, i, labels![i], hit.Context));
+                    }
+                }
             }
             catch (FolioCoreException e)
             {
-                AppLog.Write($"Searching page {page + 1} of {book.Path} failed: {e.Message}");
+                AppLog.Write($"Searching {unit} {index + 1} of {book.Path} failed: {e.Message}");
                 failed = true;
                 break;
             }
-            if (cancel.IsCancellationRequested || !ReferenceEquals(_view, view))
+            if (HitCount > before)
             {
-                return;
-            }
-            if (found.Count > 0)
-            {
-                pagesWithHits++;
-                foreach (var hit in found)
-                {
-                    if (_hits.Count >= MaxSearchHits)
-                    {
-                        truncated = true;
-                        break;
-                    }
-                    _hits.Add(new PageView.Hit(page, hit.Rects));
-                    _searchRows.Add(new SearchRow(_hits.Count - 1, page, $"Page {page + 1}", hit.Context));
-                }
-                view.SetHits(_hits, _currentHit);
-                if (!shown && page >= start)
+                unitsWithHits++;
+                if (!shown && index >= start)
                 {
                     shown = true;
-                    SelectHit(_hits.Count - found.Count);
+                    SelectHit(before);
                 }
             }
-            SearchProgress.Value = (page + 1.0) / pages;
-            string progress = $"Searching: {page + 1} of {pages} pages, {Matches(_hits.Count)}";
+            SearchProgress.Value = (index + 1.0) / units;
+            string progress = $"Searching: {index + 1} of {units} {unit}s, {Matches(HitCount)}";
             SearchSummary.Text = progress;
             SearchStatusText.Text = progress;
             if (truncated)
@@ -990,18 +1030,18 @@ public sealed partial class MainWindow : Window
             return;
         }
         SearchProgress.Visibility = Visibility.Collapsed;
-        if (!shown && _hits.Count > 0)
+        if (!shown && HitCount > 0)
         {
             SelectHit(0);
         }
         SearchSummary.Text = failed
-            ? $"Failed: the search stopped after {Matches(_hits.Count)}. The PDF may be damaged."
-            : _hits.Count == 0
+            ? $"Failed: the search stopped after {Matches(HitCount)}. The book may be damaged."
+            : HitCount == 0
                 ? $"No matches for \u201c{query}\u201d."
                 : truncated
                     ? $"Showing the first {MaxSearchHits:N0} matches."
-                    : $"{Matches(_hits.Count)} on {pagesWithHits} {(pagesWithHits == 1 ? "page" : "pages")}.";
-        SearchStatusText.Text = failed ? "Search failed" : $"Search completed: {Matches(_hits.Count)}";
+                    : $"{Matches(HitCount)} in {unitsWithHits} {(unitsWithHits == 1 ? unit : unit + "s")}.";
+        SearchStatusText.Text = failed ? "Search failed" : $"Search completed: {Matches(HitCount)}";
         if (_currentHit >= 0)
         {
             SearchResults.ScrollIntoView(_searchRows[_currentHit], ScrollIntoViewAlignment.Leading);
@@ -1009,17 +1049,66 @@ public sealed partial class MainWindow : Window
         ShowEditCommands();
     }
 
+    /// <summary>
+    /// The reader page shows a match by its ordinal in the section, counted
+    /// by the same rule as the core. A different count means the two read the
+    /// section's text differently, so matches there may be marked in the
+    /// wrong place: that is logged.
+    /// </summary>
+    private void OnMatchesCounted(int index, int count)
+    {
+        if (_book is { } book && _sectionCounts.TryGetValue(index, out int expected) && expected != count)
+        {
+            AppLog.Write($"Search: in section {index + 1} of {book.Path} the page found {count} matches and the core {expected}.");
+        }
+    }
+
+    /// <summary>
+    /// A label for each section of a reflowable book: the Contents entry it
+    /// starts with, or the last one before it, or its number.
+    /// </summary>
+    private static string[] SectionLabels(BookInfo book)
+    {
+        var labels = new string[book.Spine.Count];
+        var first = new Dictionary<int, string>();
+        foreach (var entry in book.Toc)
+        {
+            if (entry.HasTarget && entry.Title.Length > 0 && entry.Index < labels.Length)
+            {
+                first.TryAdd((int)entry.Index, entry.Title);
+            }
+        }
+        string? current = null;
+        for (int i = 0; i < labels.Length; i++)
+        {
+            if (first.TryGetValue(i, out var title))
+            {
+                current = title;
+            }
+            labels[i] = current ?? $"Section {i + 1}";
+        }
+        return labels;
+    }
+
     private static string Matches(int count) => count == 1 ? "1 match" : $"{count:N0} matches";
 
     private void SelectHit(int index)
     {
-        if (_view is not PageView view || index < 0 || index >= _hits.Count)
+        if (index < 0 || index >= HitCount)
         {
             return;
         }
         _currentHit = index;
-        view.SetHits(_hits, index);
-        view.ShowHit(index);
+        if (_view is PageView view)
+        {
+            view.SetHits(_hits, index);
+            view.ShowHit(index);
+        }
+        else if (_view is ReflowableView sections)
+        {
+            var (section, ordinal) = _matches[index];
+            sections.ShowMatch(section, ordinal);
+        }
         SearchResults.SelectedIndex = index;
         SearchResults.ScrollIntoView(_searchRows[index]);
         ShowEditCommands();
@@ -1040,12 +1129,12 @@ public sealed partial class MainWindow : Window
     /// <summary>F3 and Shift+F3: the next or previous match, wrapping at the ends.</summary>
     private void StepHit(int direction)
     {
-        if (_hits.Count == 0)
+        if (HitCount == 0)
         {
             OpenSearch();
             return;
         }
-        int next = _currentHit < 0 ? 0 : (_currentHit + direction + _hits.Count) % _hits.Count;
+        int next = _currentHit < 0 ? 0 : (_currentHit + direction + HitCount) % HitCount;
         SelectHit(next);
     }
 

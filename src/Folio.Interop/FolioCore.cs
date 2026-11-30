@@ -88,6 +88,13 @@ public sealed class FolioCore : IDisposable
             SearchPage = new SearchPage { BookId = bookId, Page = page, Query = query, MatchCase = matchCase, WholeWord = wholeWord },
         }).PageHits.Hits;
 
+    /// <summary>Reflowable books: the matches in one document of the reading order, each with its ordinal there.</summary>
+    public IReadOnlyList<TextHit> SearchText(ulong bookId, uint index, string query, bool matchCase, bool wholeWord) =>
+        Call(new Request
+        {
+            SearchText = new SearchText { BookId = bookId, Index = index, Query = query, MatchCase = matchCase, WholeWord = wholeWord },
+        }).TextHits.Hits;
+
     /// <summary>Paged books: the text between two points on a page (fractions of its size from the top left).</summary>
     public Selection SelectText(ulong bookId, uint page, float fromX, float fromY, float toX, float toY, bool byWord) =>
         Call(new Request

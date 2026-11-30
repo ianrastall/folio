@@ -33,6 +33,7 @@ message Request {
     ListFormats list_formats = 8;
     SearchPage search_page = 9;
     SelectText select_text = 10;
+    SearchText search_text = 11;
   }
 }
 
@@ -99,6 +100,27 @@ message TextRect {
   float top = 2;
   float right = 3;
   float bottom = 4;
+}
+
+// Reflowable books: the matches in one document of the reading order. The
+// reader page finds a match again by its ordinal (see core textsearch.rs).
+message SearchText {
+  uint64 book_id = 1;
+  uint32 index = 2;
+  string query = 3;
+  bool match_case = 4;
+  bool whole_word = 5;
+}
+
+message TextHit {
+  // Which match of the document this is, from 0.
+  uint32 ordinal = 1;
+  // The text around the match.
+  string context = 2;
+}
+
+message TextHits {
+  repeated TextHit hits = 1;
 }
 
 message PageHit {
@@ -274,5 +296,6 @@ message Response {
     FormatList formats = 7;
     PageHits page_hits = 8;
     Selection selection = 9;
+    TextHits text_hits = 10;
   }
 }

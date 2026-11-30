@@ -136,6 +136,23 @@ impl Engines {
     }
 }
 
+/// The encoding a document declares: in an XML declaration or a meta tag.
+pub fn declared_encoding(bytes: &[u8]) -> Option<String> {
+    if let Some(declared) = memory::xml_declared_encoding(bytes) {
+        return Some(declared);
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_ascii_lowercase();
+    let at = head.find("charset=")?;
+    let rest = head[at + "charset=".len()..].trim_start_matches(['"', '\'']);
+    let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).unwrap_or(rest.len());
+    Some(rest[..end].to_owned()).filter(|c| !c.is_empty())
+}
+
+/// A document's text: by BOM, the declared encoding, UTF-8 when valid, or a guess.
+pub fn decode_markup(bytes: &[u8], declared: Option<&str>) -> String {
+    memory::decode(bytes, declared)
+}
+
 /// The format of a file, from its content where that settles it and from
 /// its extension otherwise.
 pub fn detect(path: &Path) -> Result<Format> {

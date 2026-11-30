@@ -35,7 +35,7 @@ enum Command {
         #[arg(long, default_value_t = 1000)]
         width: u32,
     },
-    /// Searches every page of a paged book and lists the matches.
+    /// Searches every page or section of a book and lists the matches.
     Search {
         book: PathBuf,
         query: String,
@@ -142,6 +142,19 @@ fn search(core: &Core, book: &Path, query: &str, options: SearchOptions) -> Resu
     }
     let started = std::time::Instant::now();
     let mut total = 0;
+    if info.layout == Layout::Reflowable {
+        // One line per section: "section <n> <path>: <count>", then the matches.
+        for (index, item) in info.spine.iter().enumerate() {
+            let hits = core.search_text(info.id, index as u32, query, options).map_err(|e| e.message)?;
+            total += hits.len();
+            println!("section {} {}: {}", index + 1, item.path, hits.len());
+            for hit in hits {
+                println!("  {}: {}", hit.ordinal, hit.context);
+            }
+        }
+        println!("{total} matches in {:.1} s", started.elapsed().as_secs_f64());
+        return Ok(());
+    }
     for page in 0..info.pages.len() as u32 {
         for hit in core.search_page(info.id, page, query, options).map_err(|e| e.message)? {
             total += 1;

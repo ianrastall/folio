@@ -3,8 +3,8 @@
 // The shell drives it with messages and owns every keyboard shortcut; this
 // page forwards keys and reports where the reader is.
 //
-// Shell to page:  open, goto, next, prev, style
-// Page to shell:  ready, position, key, zoom, external, failed
+// Shell to page:  open, goto, next, prev, style, search, find
+// Page to shell:  ready, position, key, zoom, external, failed, matches
 'use strict';
 
 (() => {
@@ -26,6 +26,7 @@
   let style = {
     fontSize: 16, lineHeight: 1.625, fontFamily: '', spread: true,
     text: 'CanvasText', link: 'LinkText', selection: 'Highlight', selectionText: 'HighlightText',
+    accent: 'Highlight',
   };
   let index = -1;            // spine index shown
   let page = 0;              // page within it
@@ -91,6 +92,11 @@ figure, table, pre, blockquote, img { break-inside: avoid; }
 pre { white-space: pre-wrap !important; }
 table { max-width: 100% !important; }
 ::selection { background: ${s.selection} !important; color: ${s.selectionText} !important; }
+::highlight(folio-match) { background-color: color-mix(in srgb, ${s.accent} 25%, transparent); }
+::highlight(folio-current) {
+  background-color: color-mix(in srgb, ${s.accent} 45%, transparent);
+  text-decoration: underline 2px ${s.accent};
+}
 ${family}
 `;
   }
@@ -150,6 +156,7 @@ ${family}
     const doc = frame.contentDocument;
     if (!target || !doc) return show(page);
     if (target.atEnd) return show(pageCount - 1);
+    if (typeof target.find === 'number') return showMatch(doc, target.find);
     if (target.fragment) return show(pageOf(doc, target.fragment));
     if (typeof target.fraction === 'number') return show(Math.floor(target.fraction * pageCount + 1e-6));
     return show(0);
@@ -196,10 +203,16 @@ ${family}
     }
     hook(doc);
     lay(doc);
+    found = null;
     const finish = () => {
       if (mine !== token) return;
       lay(doc);
       ready = true;
+      if (search) {
+        found = findAll(doc);
+        highlight(doc, null);
+        post({ type: 'matches', index, count: found.length });
+      }
       frame.style.visibility = 'visible';
       apply(pending);
       pending = null;
@@ -221,6 +234,140 @@ ${family}
     }
     const timeout = new Promise((resolve) => setTimeout(resolve, 1500));
     return Promise.race([Promise.all(waits), timeout]);
+  }
+
+  // ---------------------------------------------------------------- search
+  //
+  // A match is found again by its ordinal in the document, so the text is
+  // read exactly as the core's textsearch.rs reads it: the body's text nodes
+  // outside script, style, template (and head), soft hyphens dropped, runs of
+  // Unicode White_Space collapsed to one space with none at the start, case
+  // folded one code point at a time, matches counted without overlapping.
+
+  const SPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
+  const WORD = /[\p{Alphabetic}\p{N}]/u;
+  const MAX_MATCHES = 1000;
+  const fold = (c) => {
+    const lower = c.toLowerCase();
+    return [...lower].length === 1 ? lower : c;
+  };
+
+  let search = null;         // {needle: [code points], matchCase, wholeWord}
+  let found = null;          // the current document's matches, as ranges
+
+  function normalize(text) {
+    const out = [];
+    let space = true;
+    for (const c of text) {
+      if (c === '\u00ad') continue;
+      if (SPACE.test(c)) {
+        if (!space) out.push(' ');
+        space = true;
+      } else {
+        out.push(c);
+        space = false;
+      }
+    }
+    if (out[out.length - 1] === ' ') out.pop();
+    return out;
+  }
+
+  // The document's text, one entry per code point, with where each one is.
+  function textOf(doc) {
+    const chars = [];
+    const where = [];
+    const root = doc.body || doc.documentElement;
+    if (!root) return { chars, where };
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (n.parentElement && n.parentElement.closest('script, style, template, head')
+        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    });
+    let space = true;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      let offset = 0;
+      for (const c of node.data) {
+        if (c !== '\u00ad') {
+          if (SPACE.test(c)) {
+            if (!space) {
+              chars.push(' ');
+              where.push([node, offset, c.length]);
+            }
+            space = true;
+          } else {
+            chars.push(c);
+            where.push([node, offset, c.length]);
+            space = false;
+          }
+        }
+        offset += c.length;
+      }
+    }
+    return { chars, where };
+  }
+
+  function findAll(doc) {
+    if (!search || !search.needle.length) return [];
+    const { chars, where } = textOf(doc);
+    const f = search.matchCase ? (c) => c : fold;
+    const hay = chars.map(f);
+    const needle = search.needle.map(f);
+    const word = (i) => i >= 0 && i < hay.length && WORD.test(hay[i]);
+    const ranges = [];
+    let at = 0;
+    while (at + needle.length <= hay.length && ranges.length < MAX_MATCHES) {
+      let same = true;
+      for (let k = 0; k < needle.length; k++) {
+        if (hay[at + k] !== needle[k]) {
+          same = false;
+          break;
+        }
+      }
+      const end = at + needle.length;
+      if (!same || (search.wholeWord && (word(at - 1) || word(end)))) {
+        at++;
+        continue;
+      }
+      const range = doc.createRange();
+      const [startNode, startOffset] = where[at];
+      const [endNode, endOffset, endLength] = where[end - 1];
+      range.setStart(startNode, startOffset);
+      range.setEnd(endNode, endOffset + endLength);
+      ranges.push(range);
+      at = end;
+    }
+    return ranges;
+  }
+
+  // Marks every match of the document, and the current one more strongly.
+  function highlight(doc, current) {
+    const win = doc.defaultView;
+    const registry = win && win.CSS && win.CSS.highlights;
+    const Make = (win && win.Highlight) || window.Highlight;
+    if (!registry || !Make) return;
+    registry.delete('folio-match');
+    registry.delete('folio-current');
+    if (found && found.length) registry.set('folio-match', new Make(...found));
+    if (current) registry.set('folio-current', new Make(current));
+  }
+
+  function showMatch(doc, ordinal) {
+    if (!found) found = findAll(doc);
+    const range = found.length ? found[Math.min(ordinal, found.length - 1)] : null;
+    highlight(doc, range);
+    if (!range || !geometry) return show(page);
+    const rect = range.getClientRects()[0] || range.getBoundingClientRect();
+    const x = rect.left + page * geometry.width;
+    return show(Math.max(0, Math.floor((x + 1) / geometry.width)));
+  }
+
+  function setSearch(m) {
+    const needle = m.query ? normalize(m.query) : [];
+    search = needle.length ? { needle, matchCase: !!m.matchCase, wholeWord: !!m.wholeWord } : null;
+    const doc = frame.contentDocument;
+    if (!ready || !doc) return;
+    found = search ? findAll(doc) : null;
+    highlight(doc, null);
+    if (found) post({ type: 'matches', index, count: found.length });
   }
 
   // ---------------------------------------------------------------- input
@@ -328,6 +475,12 @@ ${family}
       case 'style':
         style = Object.assign({}, style, m.style);
         relayout();
+        break;
+      case 'search':
+        setSearch(m);
+        break;
+      case 'find':
+        load(m.index, { find: m.ordinal || 0 });
         break;
       default:
         break;

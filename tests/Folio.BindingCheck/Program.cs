@@ -40,6 +40,10 @@ try
     {
         Check(e.Kind == ErrorKind.NotFound, "a missing resource is NotFound");
     }
+    Check(epub.Searchable, "a reflowable book is searchable");
+    int sectionHits = Enumerable.Range(0, epub.Spine.Count)
+        .Sum(i => core.SearchText(epub.BookId, (uint)i, "a section", matchCase: false, wholeWord: false).Count);
+    Check(sectionHits == 1, "reflowable search finds a match in the book's documents");
     core.SavePosition(epub.BookId, new Position { Index = 1, Fraction = 0.5, Progress = 0.6 });
     core.CloseBook(epub.BookId);
 

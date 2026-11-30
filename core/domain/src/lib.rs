@@ -18,6 +18,7 @@ mod paths;
 pub mod pdf;
 mod reader;
 mod text;
+pub mod textsearch;
 
 use std::fmt;
 use std::path::PathBuf;
