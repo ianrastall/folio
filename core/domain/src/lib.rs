@@ -17,6 +17,7 @@ pub mod library;
 mod paths;
 pub mod pdf;
 mod reader;
+mod scale;
 mod text;
 pub mod textsearch;
 

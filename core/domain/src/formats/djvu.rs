@@ -151,12 +151,14 @@ impl Pages for DjvuBook {
             Error::new(ErrorKind::Damaged, format!("Page {} of the DjVu book could not be drawn: {e}.", page + 1))
         })?;
         self.document.enforce_cache_budget(CACHE_BUDGET, &[page as usize]);
-        let (mut rgba, w, h) = (pixmap.data, pixmap.width, pixmap.height);
-        if (w, h) != (width, height) {
-            let image = image::RgbaImage::from_raw(w, h, rgba)
-                .ok_or_else(|| Error::new(ErrorKind::Damaged, "A DjVu page was drawn at the wrong size."))?;
-            rgba = image::imageops::resize(&image, width, height, image::imageops::FilterType::CatmullRom).into_raw();
-        }
+        // djvu-rs draws every pixel opaque.
+        let mut rgba = crate::scale::resize_rgba(
+            pixmap.data,
+            (pixmap.width, pixmap.height),
+            (width, height),
+            crate::scale::FilterType::CatmullRom,
+            true,
+        )?;
         // RGBA to opaque BGRA, on white where a page is transparent.
         for px in rgba.as_chunks_mut::<4>().0 {
             let a = u32::from(px[3]);

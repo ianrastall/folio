@@ -11,10 +11,11 @@ use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use image::{DynamicImage, ImageReader, imageops::FilterType};
+use image::{DynamicImage, ImageReader};
 use zip::ZipArchive;
 
 use crate::book::{Content, Loaded, Pages};
+use crate::scale::{FilterType, resize_rgba};
 use crate::text::{collapse_whitespace, decode_xml};
 use crate::{Error, ErrorKind, Result};
 
@@ -205,12 +206,14 @@ impl Pages for Comic {
             ));
         }
         let image = self.decode(page)?;
-        let filter = if width < image.width() { FilterType::Triangle } else { FilterType::CatmullRom };
-        let scaled = image.resize_exact(width, height, filter).to_rgba8();
+        let filter = if width < image.width() { FilterType::Bilinear } else { FilterType::CatmullRom };
+        let opaque = !image.color().has_alpha();
+        let source = (image.width(), image.height());
+        let scaled = resize_rgba(image.to_rgba8().into_raw(), source, (width, height), filter, opaque)?;
         // BGRA, premultiplied onto white paper so transparent pages show as paper.
         let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
-        for p in scaled.pixels() {
-            let [r, g, b, a] = p.0;
+        for p in scaled.as_chunks::<4>().0 {
+            let [r, g, b, a] = *p;
             let over = |c: u8| ((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a))) / 255) as u8;
             pixels.extend_from_slice(&[over(b), over(g), over(r), 255]);
         }

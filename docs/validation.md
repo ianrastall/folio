@@ -1,5 +1,11 @@
 # Validation
 
+## 0.11.1 (30 November 2026): faster DjVu and comic pages
+
+- A 600 dpi DjVu book (179 pages of 3624 × 5412 bilevel scans): decoding a page with djvu-rs took 25–75 ms, but resizing it to the 2600 px it is shown at took about 620 ms with the image crate's Catmull-Rom. Page and comic resizing now go through `scale::resize_rgba` (fast_image_resize, SIMD): 36 ms for that page. `folio render` at 2600 px, including PNG writing: 0.88 s before, 0.33 s after; a comic page at 2600 px 1.28 s before, 0.76 s after (mostly PNG writing).
+- Output compared with the previous renders: mean difference 0.12 of 255 (DjVu page) and 0.09 (comic page).
+- Unit tests: a flat colour stays the same at smaller and larger sizes; transparent pixels do not darken opaque neighbours.
+
 ## 0.11.0 (30 November 2026): tabs, Default apps
 
 - Debug build with a scratch data folder: a comic, a DjVu book and a Word document opened from three launches each came up in its own tab, the newest selected. Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Page Down and Ctrl+Page Up moved one tab each, with focus in a paged book. The Word tab, opened while another was selected, showed its pages and Contents when selected.
