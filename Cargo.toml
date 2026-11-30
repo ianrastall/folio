@@ -3,7 +3,7 @@ resolver = "3"
 members = ["core/domain", "core/ffi", "cli"]
 
 [workspace.package]
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -31,6 +31,7 @@ tar = "0.4.46"
 unrar = "0.5.8"
 djvu-rs = "1.0.0-rc.1"
 libchm = "0.3.1"
+ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] }
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_Storage_Xps", "Win32_Storage_Packaging_Opc", "Win32_Graphics_Printing", "Win32_Graphics_Imaging"] }
 
 [profile.release]

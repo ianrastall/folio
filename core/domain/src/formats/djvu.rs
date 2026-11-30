@@ -12,13 +12,11 @@ use djvu_rs::djvu_render::{RenderOptions, render_pixmap};
 use djvu_rs::text::{TextZone, TextZoneKind};
 use djvu_rs::{DjVuBookmark, DjVuDocument, DocError, Rotation};
 
+use super::words::WordLayout;
 use crate::book::{Content, Loaded, PageHit, PagePoint, Pages, SearchOptions, Selection, TextRect};
-use crate::pdf::MAX_PAGE_HITS;
 use crate::text::collapse_whitespace;
 use crate::{Error, ErrorKind, Result, TocEntry};
 
-/// Characters of context on each side of a match.
-const CONTEXT: usize = 40;
 /// Decoded page layers kept between renders, least recently drawn dropped first.
 const CACHE_BUDGET: usize = 256 * 1024 * 1024;
 /// The largest drawing djvu-rs makes of a page shown above its own size, in pixels.
@@ -189,9 +187,9 @@ impl DjvuBook {
         self.document.page(page as usize).map_err(|e| damaged(Some(page), &e))
     }
 
-    fn layout(&self, page: u32) -> Result<TextLayout> {
+    fn layout(&self, page: u32) -> Result<WordLayout> {
         if !self.has_text {
-            return Ok(TextLayout::default());
+            return Ok(WordLayout::default());
         }
         let source = self.page(page)?;
         let (mut w, mut h) = (u32::from(source.width()).max(1), u32::from(source.height()).max(1));
@@ -199,189 +197,57 @@ impl DjvuBook {
             (w, h) = (h, w);
         }
         let Some(layer) = source.text_layer_at_size(w, h).map_err(|e| damaged(Some(page), &e))? else {
-            return Ok(TextLayout::default());
+            return Ok(WordLayout::default());
         };
-        let mut layout = TextLayout::default();
+        let mut layout = WordLayout::default();
         let mut lines = 0;
         for zone in &layer.zones {
-            layout.collect(zone, None, &mut lines, w as f32, h as f32);
+            collect(&mut layout, zone, None, &mut lines, w as f32, h as f32);
         }
         layout.finish();
         Ok(layout)
     }
 }
 
-/// A word of a page's text layer, where it is, and where it falls in the page text.
-#[derive(Debug, Clone)]
-struct Word {
-    rect: TextRect,
-    line: usize,
-    /// Character range in [`TextLayout::chars`].
-    start: usize,
-    end: usize,
-    text: String,
-}
-
-/// A page's words in reading order, joined into one text with a space
-/// between words and a line break between lines.
-#[derive(Debug, Default)]
-struct TextLayout {
-    words: Vec<Word>,
-    chars: Vec<char>,
-}
-
-impl TextLayout {
-    fn collect(&mut self, zone: &TextZone, line: Option<usize>, lines: &mut usize, w: f32, h: f32) {
-        let push = |zone: &TextZone, line: usize, words: &mut Vec<Word>| {
-            let text = zone.text.trim();
-            if text.is_empty() || zone.rect.width == 0 || zone.rect.height == 0 {
-                return;
-            }
-            let r = &zone.rect;
-            let rect = TextRect {
-                left: r.x as f32 / w,
-                top: r.y as f32 / h,
-                right: (r.x + r.width) as f32 / w,
-                bottom: (r.y + r.height) as f32 / h,
-            };
-            words.push(Word { rect, line, start: 0, end: 0, text: text.to_owned() });
+/// Adds the words of a text zone and its children, each line numbered.
+fn collect(layout: &mut WordLayout, zone: &TextZone, line: Option<usize>, lines: &mut usize, w: f32, h: f32) {
+    let push = |zone: &TextZone, line: usize, layout: &mut WordLayout| {
+        let text = zone.text.trim();
+        if text.is_empty() || zone.rect.width == 0 || zone.rect.height == 0 {
+            return;
+        }
+        let r = &zone.rect;
+        let rect = TextRect {
+            left: r.x as f32 / w,
+            top: r.y as f32 / h,
+            right: (r.x + r.width) as f32 / w,
+            bottom: (r.y + r.height) as f32 / h,
         };
-        match zone.kind {
-            TextZoneKind::Word | TextZoneKind::Character => {
-                let line = line.unwrap_or_else(|| next(lines));
-                push(zone, line, &mut self.words);
+        layout.push(text, rect, line);
+    };
+    match zone.kind {
+        TextZoneKind::Word | TextZoneKind::Character => {
+            let line = line.unwrap_or_else(|| next(lines));
+            push(zone, line, layout);
+        }
+        TextZoneKind::Line => {
+            let line = next(lines);
+            if zone.children.is_empty() {
+                push(zone, line, layout);
             }
-            TextZoneKind::Line => {
-                let line = next(lines);
-                if zone.children.is_empty() {
-                    push(zone, line, &mut self.words);
-                }
-                for child in &zone.children {
-                    self.collect(child, Some(line), lines, w, h);
-                }
-            }
-            _ if zone.children.is_empty() => {
-                let line = next(lines);
-                push(zone, line, &mut self.words);
-            }
-            _ => {
-                for child in &zone.children {
-                    self.collect(child, line, lines, w, h);
-                }
+            for child in &zone.children {
+                collect(layout, child, Some(line), lines, w, h);
             }
         }
-    }
-
-    fn finish(&mut self) {
-        let mut previous = None;
-        for word in &mut self.words {
-            if let Some(line) = previous {
-                self.chars.push(if line == word.line { ' ' } else { '\n' });
-            }
-            word.start = self.chars.len();
-            self.chars.extend(word.text.chars());
-            word.end = self.chars.len();
-            previous = Some(word.line);
+        _ if zone.children.is_empty() => {
+            let line = next(lines);
+            push(zone, line, layout);
         }
-    }
-
-    /// Rectangles covering characters `start..end`, one per line; a part of a
-    /// word is measured as an even share of its box.
-    fn rects(&self, start: usize, end: usize) -> Vec<TextRect> {
-        let mut rects: Vec<(usize, TextRect)> = Vec::new();
-        for word in self.words.iter().filter(|w| w.start < end && start < w.end) {
-            let n = (word.end - word.start) as f32;
-            let width = word.rect.right - word.rect.left;
-            let from = (start.max(word.start) - word.start) as f32 / n;
-            let to = (end.min(word.end) - word.start) as f32 / n;
-            let part =
-                TextRect { left: word.rect.left + width * from, right: word.rect.left + width * to, ..word.rect };
-            match rects.last_mut() {
-                Some((line, rect)) if *line == word.line => {
-                    rect.left = rect.left.min(part.left);
-                    rect.top = rect.top.min(part.top);
-                    rect.right = rect.right.max(part.right);
-                    rect.bottom = rect.bottom.max(part.bottom);
-                }
-                _ => rects.push((word.line, part)),
+        _ => {
+            for child in &zone.children {
+                collect(layout, child, line, lines, w, h);
             }
         }
-        rects.into_iter().map(|(_, r)| r).collect()
-    }
-
-    fn search(&self, query: &str, options: SearchOptions) -> Vec<PageHit> {
-        let fold = |c: char| {
-            if c.is_whitespace() {
-                ' '
-            } else if options.match_case {
-                c
-            } else {
-                c.to_lowercase().next().unwrap_or(c)
-            }
-        };
-        let needle: Vec<char> = collapse_whitespace(query).chars().map(fold).collect();
-        if needle.is_empty() || needle.len() > self.chars.len() {
-            return Vec::new();
-        }
-        let haystack: Vec<char> = self.chars.iter().copied().map(fold).collect();
-        let word_char = |i: usize| haystack.get(i).is_some_and(|c| c.is_alphanumeric());
-        let mut hits = Vec::new();
-        let mut at = 0;
-        while at + needle.len() <= haystack.len() && hits.len() < MAX_PAGE_HITS {
-            let end = at + needle.len();
-            let whole = !options.whole_word || ((at == 0 || !word_char(at - 1)) && !word_char(end));
-            if haystack[at..end] == needle[..] && whole {
-                let before = at.saturating_sub(CONTEXT);
-                let after = (end + CONTEXT).min(self.chars.len());
-                let mut context = collapse_whitespace(&self.chars[before..after].iter().collect::<String>());
-                if before > 0 {
-                    context.insert(0, '…');
-                }
-                if after < self.chars.len() {
-                    context.push('…');
-                }
-                hits.push(PageHit { rects: self.rects(at, end), context });
-                at = end;
-            } else {
-                at += 1;
-            }
-        }
-        hits
-    }
-
-    /// The character under a point, or the nearest one; lines weigh more
-    /// than columns, so a point beside a line picks that line.
-    fn char_at(&self, point: PagePoint) -> Option<usize> {
-        let word = self
-            .words
-            .iter()
-            .map(|w| {
-                let dx = (w.rect.left - point.x).max(point.x - w.rect.right).max(0.0);
-                let dy = (w.rect.top - point.y).max(point.y - w.rect.bottom).max(0.0);
-                (dx + dy * 4.0, w)
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))?
-            .1;
-        let n = word.end - word.start;
-        let width = (word.rect.right - word.rect.left).max(f32::EPSILON);
-        let offset = (((point.x - word.rect.left) / width) * n as f32).floor().clamp(0.0, (n - 1) as f32);
-        Some(word.start + offset as usize)
-    }
-
-    fn select(&self, from: PagePoint, to: PagePoint, by_word: bool) -> Selection {
-        let (Some(a), Some(b)) = (self.char_at(from), self.char_at(to)) else {
-            return Selection::default();
-        };
-        let (mut start, mut end) = (a.min(b), a.max(b) + 1);
-        if by_word {
-            if let Some(w) = self.words.iter().find(|w| w.start <= start && start < w.end) {
-                start = w.start;
-            }
-            if let Some(w) = self.words.iter().find(|w| w.start < end && end <= w.end) {
-                end = w.end;
-            }
-        }
-        Selection { text: self.chars[start..end].iter().collect(), rects: self.rects(start, end) }
     }
 }
 
@@ -393,69 +259,6 @@ fn next(lines: &mut usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn layout(lines: &[&[(&str, u32)]]) -> TextLayout {
-        // Words 10 units per character, lines 20 units apart, on a 1000 × 1000 page.
-        let mut page = TextLayout::default();
-        for (n, line) in lines.iter().enumerate() {
-            let mut x = 0;
-            for &(text, gap) in line.iter() {
-                x += gap;
-                let width = text.chars().count() as f32 * 10.0;
-                let top = n as f32 * 20.0;
-                page.words.push(Word {
-                    rect: TextRect {
-                        left: x as f32 / 1000.0,
-                        top: top / 1000.0,
-                        right: (x as f32 + width) / 1000.0,
-                        bottom: (top + 10.0) / 1000.0,
-                    },
-                    line: n,
-                    start: 0,
-                    end: 0,
-                    text: text.to_owned(),
-                });
-                x += width as u32;
-            }
-        }
-        page.finish();
-        page
-    }
-
-    #[test]
-    fn joins_words_and_lines() {
-        let page = layout(&[&[("The", 0), ("quick", 10)], &[("brown", 0), ("fox", 10)]]);
-        assert_eq!(page.chars.iter().collect::<String>(), "The quick\nbrown fox");
-    }
-
-    #[test]
-    fn finds_across_lines_and_measures_parts_of_words() {
-        let page = layout(&[&[("The", 0), ("quick", 10)], &[("brown", 0), ("fox", 10)]]);
-        let hits = page.search("QUICK brown", SearchOptions::default());
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].rects.len(), 2);
-        assert_eq!(hits[0].context, "The quick brown fox");
-        assert!(page.search("QUICK", SearchOptions { match_case: true, whole_word: false }).is_empty());
-
-        let part = page.search("ui", SearchOptions::default());
-        let r = part[0].rects[0];
-        assert!((r.left - 0.05).abs() < 1e-4 && (r.right - 0.07).abs() < 1e-4, "{r:?}");
-        assert!(page.search("ui", SearchOptions { match_case: false, whole_word: true }).is_empty());
-        assert_eq!(page.search("fox", SearchOptions { match_case: false, whole_word: true }).len(), 1);
-    }
-
-    #[test]
-    fn selects_between_points_in_reading_order() {
-        let page = layout(&[&[("The", 0), ("quick", 10)], &[("brown", 0), ("fox", 10)]]);
-        // From inside "quick" (its "i") to inside "brown" (its "o"), dragged backwards.
-        let to = PagePoint { x: 0.065, y: 0.005 };
-        let from = PagePoint { x: 0.025, y: 0.025 };
-        assert_eq!(page.select(from, to, false).text, "ick\nbro");
-        assert_eq!(page.select(from, to, true).text, "quick\nbrown");
-        // A point beside a line picks the end of that line.
-        let beside = PagePoint { x: 0.5, y: 0.006 };
-        assert_eq!(page.select(beside, beside, true).text, "quick");
-    }
 
     #[test]
     fn pages_are_drawn_at_half_their_own_or_twice_their_size() {

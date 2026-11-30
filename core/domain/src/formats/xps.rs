@@ -4,8 +4,8 @@
 //! COM objects stay on the thread that made them, so each open book has a
 //! worker thread that owns its package and draws pages on request; the
 //! thread ends, releasing the package, when the book is closed. Contents
-//! come from the document structure's outline. XPS pages are not searched:
-//! their text is laid out as glyph runs, which this adapter does not read.
+//! come from the document structure's outline. Search and selection read
+//! the pages' glyph runs from the package (`xps_text`).
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -23,7 +23,8 @@ use windows::Win32::System::Com::{
 };
 use windows::core::{HSTRING, PWSTR};
 
-use crate::book::{Content, Loaded, Pages};
+use super::xps_text::XpsText;
+use crate::book::{Content, Loaded, PageHit, PagePoint, Pages, SearchOptions, Selection};
 use crate::text::collapse_whitespace;
 use crate::{Error, ErrorKind, Result, TocEntry};
 
@@ -56,12 +57,14 @@ struct RenderRequest {
 pub fn load(path: &Path) -> Result<Loaded> {
     let (requests, inbox) = mpsc::channel::<RenderRequest>();
     let (opened_tx, opened_rx) = mpsc::channel::<Result<Opened>>();
+    let path_for_text = path.to_owned();
     let path = path.to_owned();
     std::thread::Builder::new()
         .name("xps".to_owned())
         .spawn(move || worker(&path, &opened_tx, &inbox))
         .map_err(|e| Error::io("The XPS reader could not start", &e))?;
     let opened = opened_rx.recv().map_err(|_| engine_gone())??;
+    let text = XpsText::open(&path_for_text);
     if opened.sizes.is_empty() {
         return Err(Error::new(ErrorKind::Damaged, "The XPS document has no pages."));
     }
@@ -73,12 +76,14 @@ pub fn load(path: &Path) -> Result<Loaded> {
         pages: opened.sizes.iter().map(|&(w, h)| (w * 72.0 / UNITS_PER_INCH, h * 72.0 / UNITS_PER_INCH)).collect(),
         spine: Vec::new(),
         toc: opened.toc,
-        content: Content::Paged(std::sync::Arc::new(XpsBook { requests: Mutex::new(requests) })),
+        content: Content::Paged(std::sync::Arc::new(XpsBook { requests: Mutex::new(requests), text })),
     })
 }
 
 struct XpsBook {
     requests: Mutex<Sender<RenderRequest>>,
+    /// The pages' text, when the package could be read for it.
+    text: Option<XpsText>,
 }
 
 impl Pages for XpsBook {
@@ -86,6 +91,18 @@ impl Pages for XpsBook {
         let (reply, answer) = mpsc::channel();
         super::lock(&self.requests).send(RenderRequest { page, width, height, reply }).map_err(|_| engine_gone())?;
         answer.recv().map_err(|_| engine_gone())?
+    }
+
+    fn searchable(&self) -> bool {
+        self.text.is_some()
+    }
+
+    fn search(&self, page: u32, query: &str, options: SearchOptions) -> Result<Vec<PageHit>> {
+        Ok(self.text.as_ref().map(|t| t.layout(page).search(query, options)).unwrap_or_default())
+    }
+
+    fn select(&self, page: u32, from: PagePoint, to: PagePoint, by_word: bool) -> Result<Selection> {
+        Ok(self.text.as_ref().map(|t| t.layout(page).select(from, to, by_word)).unwrap_or_default())
     }
 }
 

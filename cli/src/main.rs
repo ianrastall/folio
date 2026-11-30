@@ -159,7 +159,8 @@ fn search(core: &Core, book: &Path, query: &str, options: SearchOptions) -> Resu
         for hit in core.search_page(info.id, page, query, options).map_err(|e| e.message)? {
             total += 1;
             let r = hit.rects.first().copied();
-            let at = r.map(|r| format!(" at {:.3},{:.3}", r.left, r.top)).unwrap_or_default();
+            let at =
+                r.map(|r| format!(" at {:.4},{:.4}-{:.4},{:.4}", r.left, r.top, r.right, r.bottom)).unwrap_or_default();
             println!("page {}{at}: {}", page + 1, hit.context);
         }
     }

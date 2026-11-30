@@ -23,6 +23,7 @@ tar.workspace = true
 unrar.workspace = true
 djvu-rs.workspace = true
 libchm.workspace = true
+ttf-parser.workspace = true
 windows.workspace = true
 zip.workspace = true
 

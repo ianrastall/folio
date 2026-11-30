@@ -48,7 +48,7 @@ DjVu books are read by djvu-rs and its djvu-* crates (Lev Matyushkin, MIT). CHM 
 
 | Crate | License |
 | --- | --- |
-| anyhow, base64, bitflags, cfg-if, chardetng, core_detect, crc32fast, either, equivalent, fdeflate, filetime, flate2, gif, hashbrown, image, image-webp, indexmap, itertools, itoa, libc, multiversion_no_op, num-traits, png, proc-macro2, quick-error, quote, regex, regex-automata, regex-syntax, roxmltree, scopeguard, serde, serde_core, serde_derive, serde_json, simdutf8, syn, tar, thiserror, thiserror-impl, typed-path, unicase, unrar, unrar_sys, weezl, widestring, winapi, windows, windows-collections, windows-core, windows-future, windows-implement, windows-interface, windows-link, windows-numerics, windows-result, windows-strings, windows-threading | MIT OR Apache-2.0 |
+| anyhow, base64, bitflags, cfg-if, chardetng, core_detect, crc32fast, either, equivalent, fdeflate, filetime, flate2, gif, hashbrown, image, image-webp, indexmap, itertools, itoa, libc, multiversion_no_op, num-traits, png, proc-macro2, quick-error, quote, regex, regex-automata, regex-syntax, roxmltree, scopeguard, serde, serde_core, serde_derive, serde_json, simdutf8, syn, tar, thiserror, thiserror-impl, ttf-parser, typed-path, unicase, unrar, unrar_sys, weezl, widestring, winapi, windows, windows-collections, windows-core, windows-future, windows-implement, windows-interface, windows-link, windows-numerics, windows-result, windows-strings, windows-threading | MIT OR Apache-2.0 |
 | adler2 | 0BSD OR MIT OR Apache-2.0 |
 | aho-corasick, byteorder-lite, memchr | Unlicense OR MIT |
 | bytemuck, safe_arch, wide | Zlib OR Apache-2.0 OR MIT |

@@ -16,7 +16,9 @@ mod odt;
 mod plain;
 mod rtf;
 mod web;
+mod words;
 mod xps;
+mod xps_text;
 
 use std::fs::File;
 use std::io::{BufReader, Read};
@@ -551,8 +553,25 @@ mod tests {
         assert_eq!(book.pages, vec![(612.0, 792.0), (612.0, 792.0)]);
         let toc: Vec<_> = book.toc.iter().map(|e| (e.title.as_str(), e.depth, e.target.clone())).collect();
         assert_eq!(toc, vec![("Opening", 0, Some((0, String::new()))), ("Closing", 1, Some((1, String::new())))]);
-        assert!(!book.searchable());
+        assert!(book.searchable());
         let Content::Paged(pages) = &book.content else { panic!("XPS is paged") };
+
+        // Text from the glyph runs: widths from the font for the first line,
+        // from Indices (0.5 em = 12 px a character) for the second, which a
+        // canvas moves down to the baseline at 400.
+        let reads = pages.search(0, "reads", SearchOptions::default()).unwrap();
+        assert_eq!(reads.len(), 1);
+        let r = reads[0].rects[0];
+        assert!(r.top < 300.0 / 1056.0 && r.bottom > 300.0 / 1056.0, "{r:?}");
+        assert!(r.left > 130.0 / 816.0 && r.right < 260.0 / 816.0 && r.left < r.right, "{r:?}");
+        assert_eq!(reads[0].context, "Folio reads XPS search text");
+        let text = pages.search(0, "TEXT", SearchOptions::default()).unwrap();
+        let t = text[0].rects[0];
+        assert!((t.left - 180.0 / 816.0).abs() < 0.001 && (t.right - 228.0 / 816.0).abs() < 0.001, "{t:?}");
+        assert!(t.top < 400.0 / 1056.0 && t.bottom > 400.0 / 1056.0 && t.top > 320.0 / 1056.0, "{t:?}");
+        assert!(pages.search(1, "reads", SearchOptions::default()).unwrap().is_empty());
+        let middle = PagePoint { x: 200.0 / 816.0, y: 395.0 / 1056.0 };
+        assert_eq!(pages.select(0, middle, middle, true).unwrap().text, "text");
 
         // Half size: the bar is at 48..240 × 48..72; page 2 also has one at 48..360 × 480..504.
         for page in 0..2 {

@@ -1,5 +1,21 @@
 # Validation
 
+## 0.9.0 (29 November 2026): search in XPS
+
+- Rust tests: 73 in the core, 3 at the ABI; binding check 19.
+- The generated XPS document now has two lines of text in an embedded Windows font. One line takes its widths from the font, the other from `Indices`, inside a canvas moved by a transform. A match's box is checked against the expected position to within a pixel. A double-click selects the word.
+- New unit tests cover:
+  - `Indices` clusters (ligatures, advances with and without glyph indices);
+  - transform composition;
+  - part names relative to a page;
+  - restoring obfuscated fonts.
+- The word layout DjVu uses moved to `formats/words.rs` unchanged. Its tests pass, and it now uses exact character spans where a format gives them.
+- Real files:
+  - **The 8-page XPS written by WPF:** 108 matches for "lazy dog" and every "chapter" on page 5 sit exactly on the words. Its fonts are obfuscated.
+  - **The 3-page OpenXPS from the Microsoft XPS Document Writer:** it has obfuscated, subset fonts and advances only where they differ from the font's. A first check showed boxes short of the word ("Writer" in "Writer." stopped before its last letter), because a part of a word was measured as an even share. Words now keep each character's span, and "page", "pen" inside "opens" and "OpenXPS", and "Writer" sit exactly on the text.
+- In the app (published build): "lazy dog" in the WPF XPS lists 108 matches on 8 pages, and the page marks each one on the text with the current one outlined.
+- Not tested on real files: XPS with right-to-left or sideways text, or with transforms from remote resource dictionaries.
+
 ## 0.8.0 (29 November 2026): search in reflowable books
 
 - Rust tests: 70 in the core, 3 at the ABI; binding check 19. New tests cover:

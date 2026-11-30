@@ -531,7 +531,11 @@ pub fn write_djvu(path: &Path) -> std::io::Result<()> {
 /// A two-page XPS document, 8.5 × 11 inches, with a title, an author and
 /// an outline to both pages. Each page is white with a black bar near its
 /// top left (96, 96 to 480, 144, in 1/96 inch); the second also has a bar
-/// along its foot.
+/// along its foot. The first page has two lines of text in a Windows font
+/// (Arial, else Segoe UI or Times New Roman), embedded: "Folio reads XPS"
+/// at 24 px from (96, 300), its widths from the font, and "search text" at
+/// 24 px from (96, 400), each character 0.5 em wide by its `Indices`, in a
+/// canvas moved down 100 px.
 pub fn write_xps(path: &Path) -> std::io::Result<()> {
     const XPS: &str = "http://schemas.microsoft.com/xps/2005/06";
     let mut zip = ZipWriter::new(File::create(path)?);
@@ -549,6 +553,7 @@ pub fn write_xps(path: &Path) -> std::io::Result<()> {
   <Default Extension="fdoc" ContentType="application/vnd.ms-package.xps-fixeddocument+xml"/>
   <Default Extension="fpage" ContentType="application/vnd.ms-package.xps-fixedpage+xml"/>
   <Default Extension="struct" ContentType="application/vnd.ms-package.xps-documentstructure+xml"/>
+  <Default Extension="ttf" ContentType="application/vnd.ms-opentype"/>
   <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
 </Types>"#
             .to_owned(),
@@ -607,8 +612,26 @@ pub fn write_xps(path: &Path) -> std::io::Result<()> {
 </DocumentStructure>"#
         ),
     )?;
+    let windows = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".to_owned());
+    let font = ["arial.ttf", "segoeui.ttf", "times.ttf"]
+        .iter()
+        .find_map(|f| std::fs::read(Path::new(&windows).join("Fonts").join(f)).ok())
+        .ok_or_else(|| std::io::Error::other("No Windows font was found for the XPS sample's text."))?;
+    let advances = [",50"; 11].join(";");
+    let text = format!(
+        r##"<Glyphs FontUri="/Resources/Fonts/text.ttf" FontRenderingEmSize="24" OriginX="96" OriginY="300" UnicodeString="Folio reads XPS" Fill="#FF000000"/><Canvas RenderTransform="1,0,0,1,0,100"><Glyphs FontUri="/Resources/Fonts/text.ttf" FontRenderingEmSize="24" OriginX="96" OriginY="300" UnicodeString="search text" Indices="{advances}" Fill="#FF000000"/></Canvas>"##
+    );
+    add(
+        "Documents/1/Pages/_rels/1.fpage.rels",
+        format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="F0" Type="{XPS}/required-resource" Target="/Resources/Fonts/text.ttf"/>
+</Relationships>"#
+        ),
+    )?;
     for (page, name, extra) in [
-        (1, "Opening", ""),
+        (1, "Opening", text.as_str()),
         (2, "Closing", r##"<Path Data="M 96,960 L 720,960 720,1008 96,1008 Z" Fill="#FF000000"/>"##),
     ] {
         add(
@@ -620,6 +643,8 @@ pub fn write_xps(path: &Path) -> std::io::Result<()> {
             ),
         )?;
     }
+    zip.start_file("Resources/Fonts/text.ttf", deflated)?;
+    zip.write_all(&font)?;
     zip.finish()?;
     Ok(())
 }
