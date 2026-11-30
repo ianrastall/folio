@@ -132,4 +132,17 @@ public sealed partial class SettingsWindow : Window
         _settings.ReopenLastBook = ReopenSwitch.IsOn;
         _settings.Save();
     }
+
+    /// <summary>
+    /// Settings > Apps > Default apps, at Folio's page: the installer lists
+    /// Folio there (RegisteredApplications), with every type it reads.
+    /// </summary>
+    private async void OnDefaultApps(object sender, RoutedEventArgs e)
+    {
+        var uri = new Uri("ms-settings:defaultapps?registeredAppUser=Folio");
+        if (!await Windows.System.Launcher.LaunchUriAsync(uri))
+        {
+            AppLog.Write("Windows Settings could not be opened at Default apps.");
+        }
+    }
 }

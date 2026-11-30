@@ -12,6 +12,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.Windows.Storage.Pickers;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation.Collections;
 using Windows.Graphics;
 using Windows.Storage;
 using Windows.System;
@@ -44,22 +45,23 @@ public sealed partial class MainWindow : Window
     private readonly FolioCore? _core;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _saveTimer;
     private SettingsWindow? _settingsWindow;
-    private BookInfo? _book;
-    private IReaderView? _view;
+    /// <summary>The selected tab, or null when no book is open.</summary>
+    private BookTab? _tab;
     private List<(int Index, TreeViewNode Node)> _tocNodes = [];
-    private int _openRequest;           // the newest open asked for; older answers are dropped
     private string? _recentProblem;
     private bool _closed, _saveFailed;
+    private int _notices;               // counts notices shown, so an open clears only older ones
     private const int MaxSearchHits = 5000;
-    private readonly List<PageView.Hit> _hits = [];
-    /// <summary>Reflowable books: each match's section and its ordinal there.</summary>
-    private readonly List<(int Index, int Ordinal)> _matches = [];
-    /// <summary>Reflowable books: how many matches the core found in each section searched so far.</summary>
-    private readonly Dictionary<int, int> _sectionCounts = [];
-    private readonly System.Collections.ObjectModel.ObservableCollection<SearchRow> _searchRows = [];
-    private CancellationTokenSource? _searchCancel;
-    private int _currentHit = -1;
     private bool _searchVisible;
+
+    /// <summary>The book in the selected tab, once it has opened.</summary>
+    private BookInfo? CurrentBook => _tab?.Book;
+
+    /// <summary>The selected tab's view, once its book has opened.</summary>
+    private IReaderView? CurrentView => _tab?.View;
+
+    /// <summary>The open tabs, in the order they are shown.</summary>
+    private IEnumerable<BookTab> OpenTabs => BookTabs.TabItems.OfType<TabViewItem>().Select(i => (BookTab)i.Tag);
 
     public MainWindow(StartupOptions options)
     {
@@ -72,8 +74,7 @@ public sealed partial class MainWindow : Window
         _saveTimer = DispatcherQueue.CreateTimer();
         _saveTimer.Interval = TimeSpan.FromSeconds(1.5);
         _saveTimer.IsRepeating = false;
-        _saveTimer.Tick += (_, _) => SavePosition();
-        SearchResults.ItemsSource = _searchRows;
+        _saveTimer.Tick += (_, _) => SavePosition(_tab);
         // A closed InfoBar still takes its margin; collapse it so the book starts at the top.
         Notice.Closed += (_, _) => Notice.Visibility = Visibility.Collapsed;
         RestoreBounds();
@@ -100,13 +101,21 @@ public sealed partial class MainWindow : Window
         }
         EmptyText.Text = $"Open a book, or drop one on this window. Folio opens {FormatNames()} files.";
 
-        string? startup = options.OpenPath is { } path
-            ? Path.GetFullPath(path)
-            : _settings.ReopenLastBook && _settings.LastBook is { } last && File.Exists(last) ? last : null;
-        if (startup is not null)
+        // The books open last time come back in their tabs, then a book Folio was started with opens beside them.
+        if (_settings.ReopenLastBook)
         {
-            _ = OpenBookAsync(startup);
+            string? active = _settings.ActiveBook;
+            var books = _settings.OpenBooks.Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (string book in books)
+            {
+                _ = OpenBookAsync(book, select: _tab is null || string.Equals(book, active, StringComparison.OrdinalIgnoreCase));
+            }
         }
+        if (options.OpenPath is { } path)
+        {
+            _ = OpenBookAsync(Path.GetFullPath(path));
+        }
+        SaveOpenBooks();
         _ = RefreshRecentAsync();
     }
 
@@ -129,19 +138,33 @@ public sealed partial class MainWindow : Window
     // ------------------------------------------------------------------
     // Opening and closing books
 
-    private async Task OpenBookAsync(string path)
+    /// <summary>
+    /// Opens a book in a tab of its own, after the others, or selects its tab
+    /// when it is open already. The tab appears at once and shows the book
+    /// when it has opened; if it cannot be opened, the tab goes and a notice
+    /// says why.
+    /// </summary>
+    private async Task OpenBookAsync(string path, bool select = true)
     {
         if (_core is null || _closed)
         {
             return;
         }
-        if (_book is not null && string.Equals(_book.Path, path, StringComparison.OrdinalIgnoreCase))
+        if (OpenTabs.FirstOrDefault(t => string.Equals(t.Path, path, StringComparison.OrdinalIgnoreCase)) is { } existing)
         {
-            _view?.FocusReader();
+            if (select)
+            {
+                SelectTab(existing);
+                existing.View?.FocusReader();
+            }
             return;
         }
-        int request = ++_openRequest;
-        StatusText.Text = $"Opening {Path.GetFileName(path)}…";
+        var tab = NewTab(path);
+        if (select || _tab is null)
+        {
+            SelectTab(tab);
+        }
+        int notices = _notices;
         BookInfo info;
         try
         {
@@ -149,58 +172,215 @@ public sealed partial class MainWindow : Window
         }
         catch (FolioCoreException e)
         {
-            if (request == _openRequest && !_closed)
+            if (_closed || tab.Closed)
             {
-                AppLog.Write($"{path} could not be opened: {e.Message}");
-                if (e is FolioBookException { Kind: ErrorKind.Drm })
-                {
-                    // Folio does not remove DRM; it says which app can open the book and offers Open with.
-                    var openWith = new Button { Content = "Open with another app…" };
-                    openWith.Click += (_, _) => OpenWithAnotherApp(path);
-                    ShowNotice(InfoBarSeverity.Warning, "This book is protected by DRM", $"{Path.GetFileName(path)}: {e.Message}", openWith);
-                }
-                else
-                {
-                    ShowNotice(InfoBarSeverity.Error, "The book could not be opened", $"{Path.GetFileName(path)}: {e.Message}");
-                }
-                ShowStatus();
+                return;
+            }
+            AppLog.Write($"{path} could not be opened: {e.Message}");
+            RemoveTab(tab);
+            if (e is FolioBookException { Kind: ErrorKind.Drm })
+            {
+                // Folio does not remove DRM; it says which app can open the book and offers Open with.
+                var openWith = new Button { Content = "Open with another app…" };
+                openWith.Click += (_, _) => OpenWithAnotherApp(path);
+                ShowNotice(InfoBarSeverity.Warning, "This book is protected by DRM", $"{Path.GetFileName(path)}: {e.Message}", openWith);
+            }
+            else
+            {
+                ShowNotice(InfoBarSeverity.Error, "The book could not be opened", $"{Path.GetFileName(path)}: {e.Message}");
             }
             return;
         }
-        if (request != _openRequest || _closed)
+        if (_closed || tab.Closed)
         {
             _ = Task.Run(() => TryClose(info.BookId));
             return;
         }
-        CloseCurrentBook(rememberLast: false);
-        Notice.IsOpen = false;
-        Notice.Visibility = Visibility.Collapsed;
-        _book = info;
+        tab.Book = info;
+        tab.Item.Header = info.Title.Length > 0 ? info.Title : Path.GetFileName(path);
+        if (ReferenceEquals(tab, _tab))
+        {
+            // A notice shown before this book was asked for is about something else now.
+            if (_notices == notices)
+            {
+                Notice.IsOpen = false;
+                Notice.Visibility = Visibility.Collapsed;
+            }
+            CreateView(tab);
+            ShowContents();
+            ShowBook();
+            tab.View?.FocusReader();
+        }
+        _ = RefreshRecentAsync();
+    }
+
+    /// <summary>
+    /// Makes the view for a tab's book. A tab in the background gets its view
+    /// when it is first shown: the EPUB view's page does not start while hidden.
+    /// </summary>
+    private void CreateView(BookTab tab)
+    {
+        if (_core is null || tab.Book is not { } info || tab.View is not null)
+        {
+            return;
+        }
         IReaderView view;
         if (info.Layout == BookLayout.Paged)
         {
             var paged = new PageView(_core, info);
-            paged.SelectionChanged += ShowEditCommands;
+            paged.SelectionChanged += () =>
+            {
+                if (ReferenceEquals(tab, _tab))
+                {
+                    ShowEditCommands();
+                }
+            };
             view = paged;
         }
         else
         {
             var reflowable = new ReflowableView(_core, info);
             reflowable.KeyPressed += (key, control, shift, alt) => HandleKey(key, control, shift, alt, inReader: true);
-            reflowable.MatchesCounted += OnMatchesCounted;
+            reflowable.MatchesCounted += (index, count) => OnMatchesCounted(tab, index, count);
             view = reflowable;
         }
-        view.PlaceChanged += OnPlaceChanged;
-        view.Problem += message => ShowNotice(InfoBarSeverity.Warning, "Part of the book could not be shown", message);
-        _view = view;
-        ReaderHost.Content = view;
-        _settings.LastBook = info.Path;
-        _settings.Save();
+        view.PlaceChanged += () => OnPlaceChanged(tab);
+        view.Problem += message => ShowNotice(InfoBarSeverity.Warning, "Part of the book could not be shown",
+            ReferenceEquals(tab, _tab) ? message : $"{tab.Item.Header}: {message}");
+        tab.View = view;
+        ReaderHost.Children.Add((UIElement)view);
+    }
+
+    /// <summary>A tab for a book that is opening, added after the others.</summary>
+    private BookTab NewTab(string path)
+    {
+        var item = new TabViewItem { Header = Path.GetFileName(path) };
+        var tab = new BookTab(path, item);
+        item.Tag = tab;
+        ToolTipService.SetToolTip(item, path);
+        var close = new MenuFlyoutItem { Text = "Close book", KeyboardAcceleratorTextOverride = "Ctrl+W" };
+        close.Click += (_, _) => CloseTab(tab);
+        var closeOthers = new MenuFlyoutItem { Text = "Close other books" };
+        closeOthers.Click += (_, _) => CloseOtherTabs(tab);
+        var menu = new MenuFlyout { Items = { close, closeOthers } };
+        menu.Opening += (_, _) => closeOthers.IsEnabled = BookTabs.TabItems.Count > 1;
+        item.ContextFlyout = menu;
+        // A middle click closes a tab, as in a browser.
+        item.PointerReleased += (_, e) =>
+        {
+            if (e.GetCurrentPoint(item).Properties.PointerUpdateKind == PointerUpdateKind.MiddleButtonReleased)
+            {
+                CloseTab(tab);
+                e.Handled = true;
+            }
+        };
+        BookTabs.TabItems.Add(item);
+        ShowBook();
+        SaveOpenBooks();
+        return tab;
+    }
+
+    /// <summary>Shows a tab's book and marks the tab selected in the strip.</summary>
+    private void SelectTab(BookTab tab)
+    {
+        SwitchTo(tab);
+        BookTabs.SelectedItem = tab.Item;
+    }
+
+    private void OnTabSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var next = (BookTabs.SelectedItem as TabViewItem)?.Tag as BookTab;
+        // Before the strip has loaded it may pick a tab of its own; once it has, a tab dragged to a new
+        // place leaves the strip for a moment. Neither switches books.
+        if (!BookTabs.IsLoaded || (next is null && BookTabs.TabItems.Count > 0))
+        {
+            return;
+        }
+        SwitchTo(next);
+    }
+
+    private void OnTabsLoaded(object sender, RoutedEventArgs e)
+    {
+        BookTabs.SelectedItem = _tab?.Item;
+        // The strip's own Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+F4 would act a second time on keys
+        // the window's handler has already acted on; that handler covers them everywhere.
+        BookTabs.KeyboardAccelerators.Clear();
+    }
+
+    /// <summary>Hides the selected tab's book and shows another's.</summary>
+    private void SwitchTo(BookTab? next)
+    {
+        if (ReferenceEquals(next, _tab))
+        {
+            return;
+        }
+        if (_tab is { } previous)
+        {
+            _saveTimer.Stop();
+            SavePosition(previous);
+            if (previous.View is UIElement old)
+            {
+                old.Visibility = Visibility.Collapsed;
+            }
+        }
+        ShowTab(next);
+    }
+    /// <summary>Makes a tab the selected one and shows its book, contents and search.</summary>
+    private void ShowTab(BookTab? tab)
+    {
+        _tab = tab;
+        if (tab is not null)
+        {
+            CreateView(tab);
+        }
+        if (CurrentView is UIElement shown)
+        {
+            shown.Visibility = Visibility.Visible;
+        }
         ShowContents();
         ShowBook();
-        view.FocusReader();
-        _ = RefreshRecentAsync();
+        ShowSearch(tab);
+        if (tab is null)
+        {
+            _ = RefreshRecentAsync();
+            EmptyOpenButton.Focus(FocusState.Programmatic);
+        }
+        else
+        {
+            CurrentView?.FocusReader();
+        }
+        SaveOpenBooks();
     }
+
+    private void OnTabItemsChanged(TabView sender, IVectorChangedEventArgs args) => SaveOpenBooks();
+
+    /// <summary>Remembers the open books, in tab order, and the selected one, so they open again next time.</summary>
+    private void SaveOpenBooks()
+    {
+        if (_closed)
+        {
+            return;
+        }
+        var books = OpenTabs.Select(t => t.Path).ToList();
+        string? active = _tab?.Path;
+        if (books.SequenceEqual(_settings.OpenBooks) && active == _settings.ActiveBook)
+        {
+            return;
+        }
+        _settings.OpenBooks = books;
+        _settings.ActiveBook = active;
+        _settings.Save();
+    }
+
+    private void OnTabCloseRequested(TabView sender, TabViewTabCloseRequestedEventArgs args)
+    {
+        if (args.Tab.Tag is BookTab tab)
+        {
+            CloseTab(tab);
+        }
+    }
+
+    private async void OnAddTabClick(TabView sender, object args) => await PickAndOpenAsync();
 
     private void TryClose(ulong bookId)
     {
@@ -213,28 +393,75 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>Saves the place in the open book and closes it.</summary>
-    private void CloseCurrentBook(bool rememberLast)
+    /// <summary>Stops a tab's search, saves the place in its book and closes the book.</summary>
+    private void CloseTabBook(BookTab tab)
     {
-        if (_book is null || _view is null)
+        tab.Closed = true;
+        tab.SearchCancel?.Cancel();
+        SavePosition(tab);
+        if (tab.View is { } view)
+        {
+            view.Close();
+            ReaderHost.Children.Remove((UIElement)view);
+        }
+        if (tab.Book is { } book)
+        {
+            TryClose(book.BookId);
+        }
+    }
+
+    /// <summary>Closes a tab and its book.</summary>
+    private void CloseTab(BookTab tab)
+    {
+        if (tab.Closed)
         {
             return;
         }
-        ClearSearch();
-        _saveTimer.Stop();
-        SavePosition();
-        _view.PlaceChanged -= OnPlaceChanged;
-        _view.Close();
-        ReaderHost.Content = null;
-        TryClose(_book.BookId);
-        _book = null;
-        _view = null;
-        _tocNodes = [];
-        ContentsTree.RootNodes.Clear();
-        if (!rememberLast)
+        if (ReferenceEquals(tab, _tab))
         {
-            _settings.LastBook = null;
-            _settings.Save();
+            _saveTimer.Stop();
+        }
+        CloseTabBook(tab);
+        RemoveTab(tab);
+    }
+
+    /// <summary>Takes a tab out of the strip. When it was selected, the next tab (or the one before) is selected instead.</summary>
+    private void RemoveTab(BookTab tab)
+    {
+        tab.Closed = true;
+        int index = BookTabs.TabItems.IndexOf(tab.Item);
+        if (index < 0)
+        {
+            return;
+        }
+        bool selected = ReferenceEquals(tab, _tab);
+        if (selected)
+        {
+            // The closed tab's book is gone; nothing of it is saved or hidden when the next one is shown.
+            _tab = null;
+        }
+        BookTabs.TabItems.RemoveAt(index);
+        if (!selected)
+        {
+            ShowBook();
+            SaveOpenBooks();
+            return;
+        }
+        if (BookTabs.TabItems.Count == 0)
+        {
+            ShowTab(null);
+            return;
+        }
+        // The strip may have picked a tab of its own as this one went; the neighbour is chosen here.
+        SelectTab((BookTab)((TabViewItem)BookTabs.TabItems[Math.Min(index, BookTabs.TabItems.Count - 1)]).Tag);
+    }
+
+    private void CloseOtherTabs(BookTab keep)
+    {
+        SelectTab(keep);
+        foreach (var tab in OpenTabs.Where(t => !ReferenceEquals(t, keep)).ToList())
+        {
+            CloseTab(tab);
         }
     }
 
@@ -242,14 +469,42 @@ public sealed partial class MainWindow : Window
 
     private void CloseBook()
     {
-        if (_book is null)
+        if (_tab is { } tab)
+        {
+            CloseTab(tab);
+        }
+    }
+
+    private void OnCloseOtherBooks(object sender, RoutedEventArgs e)
+    {
+        if (_tab is { } tab)
+        {
+            CloseOtherTabs(tab);
+        }
+    }
+
+    private void OnCloseAllBooks(object sender, RoutedEventArgs e)
+    {
+        foreach (var tab in OpenTabs.ToList())
+        {
+            CloseTab(tab);
+        }
+    }
+
+    private void OnNextTab(object sender, RoutedEventArgs e) => SelectAdjacentTab(1);
+
+    private void OnPreviousTab(object sender, RoutedEventArgs e) => SelectAdjacentTab(-1);
+
+    /// <summary>Ctrl+Tab and Ctrl+Shift+Tab: the next or previous tab, wrapping at the ends.</summary>
+    private void SelectAdjacentTab(int direction)
+    {
+        int count = BookTabs.TabItems.Count;
+        if (count < 2 || _tab is null)
         {
             return;
         }
-        CloseCurrentBook(rememberLast: false);
-        ShowBook();
-        _ = RefreshRecentAsync();
-        EmptyOpenButton.Focus(FocusState.Programmatic);
+        int index = BookTabs.TabItems.IndexOf(_tab.Item);
+        SelectTab((BookTab)((TabViewItem)BookTabs.TabItems[(index + direction + count) % count]).Tag);
     }
 
     private async void OnOpenFile(object sender, RoutedEventArgs e) => await PickAndOpenAsync();
@@ -265,14 +520,19 @@ public sealed partial class MainWindow : Window
         {
             picker.FileTypeFilter.Add($".{extension}");
         }
-        if (_book is not null && Path.GetDirectoryName(_book.Path) is { } folder)
+        if (CurrentBook is not null && Path.GetDirectoryName(CurrentBook.Path) is { } folder)
         {
             picker.SuggestedFolder = folder;
         }
-        PickFileResult? file = await picker.PickSingleFileAsync();
-        if (file is not null && !_closed)
+        // Several books can be picked at once; each opens in its own tab and the last is shown.
+        var files = await picker.PickMultipleFilesAsync();
+        if (_closed || files is null)
         {
-            await OpenBookAsync(file.Path);
+            return;
+        }
+        for (int i = 0; i < files.Count; i++)
+        {
+            _ = OpenBookAsync(files[i].Path, select: i == files.Count - 1);
         }
     }
 
@@ -301,11 +561,12 @@ public sealed partial class MainWindow : Window
         }
         // The core recognises a book by its content and says so when it cannot open one.
         var items = await e.DataView.GetStorageItemsAsync();
-        if (items.OfType<StorageFile>().FirstOrDefault() is { } file)
+        var files = items.OfType<StorageFile>().ToList();
+        for (int i = 0; i < files.Count; i++)
         {
-            await OpenBookAsync(file.Path);
+            _ = OpenBookAsync(files[i].Path, select: i == files.Count - 1);
         }
-        else if (items.Count > 0)
+        if (files.Count == 0 && items.Count > 0)
         {
             ShowNotice(InfoBarSeverity.Informational, "Nothing to open", $"Drop a file. Folio opens {FormatNames()} files.");
         }
@@ -355,7 +616,7 @@ public sealed partial class MainWindow : Window
         var clear = new MenuFlyoutItem { Text = "Clear recent books", IsEnabled = rows.Count > 0 };
         clear.Click += async (_, _) => await ClearRecentAsync();
         RecentMenu.Items.Add(clear);
-        if (_recentProblem is { } problem && _book is null)
+        if (_recentProblem is { } problem && CurrentBook is null)
         {
             ShowNotice(InfoBarSeverity.Warning, "Reading positions are not being saved", problem);
         }
@@ -395,28 +656,34 @@ public sealed partial class MainWindow : Window
 
     private void ShowBook()
     {
-        bool open = _book is not null;
-        Title = open ? $"{_book!.Title} - Folio" : "Folio";
-        EmptyState.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
-        ReaderHost.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        CloseBookItem.IsEnabled = open;
+        bool open = CurrentBook is not null && CurrentView is not null;
+        bool opening = _tab is { Book: null };
+        bool full = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
+        int tabs = BookTabs.TabItems.Count;
+        Title = open ? $"{CurrentBook!.Title} - Folio" : opening ? $"{Path.GetFileName(_tab!.Path)} - Folio" : "Folio";
+        EmptyState.Visibility = tabs > 0 ? Visibility.Collapsed : Visibility.Visible;
+        BookTabs.Visibility = tabs > 0 && !full ? Visibility.Visible : Visibility.Collapsed;
+        OpeningRing.IsActive = opening;
+        OpeningRing.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
+        CloseBookItem.IsEnabled = CloseAllBooksItem.IsEnabled = _tab is not null;
+        CloseOtherBooksItem.IsEnabled = NextTabItem.IsEnabled = PreviousTabItem.IsEnabled = tabs > 1;
         foreach (var item in new[] { NextPageItem, PreviousPageItem, StartItem, EndItem })
         {
             item.IsEnabled = open;
         }
-        bool pdf = _view is PageView;
+        bool pdf = CurrentView is PageView;
         GoToPageItem.IsEnabled = pdf;
         TwoPagesItem.IsEnabled = RightToLeftItem.IsEnabled = pdf;
-        TwoPagesItem.IsChecked = (_view as PageView)?.TwoPages == true;
-        RightToLeftItem.IsChecked = (_view as PageView)?.RightToLeft == true;
+        TwoPagesItem.IsChecked = (CurrentView as PageView)?.TwoPages == true;
+        RightToLeftItem.IsChecked = (CurrentView as PageView)?.RightToLeft == true;
         FindItem.IsEnabled = SearchPaneItem.IsEnabled = Searchable;
         ApplySearchPane();
         ShowEditCommands();
         FitWidthItem.IsEnabled = FitPageItem.IsEnabled = pdf;
-        bool chapters = _view is ReflowableView || (_view as PageView)?.HasChapters == true;
+        bool chapters = CurrentView is ReflowableView || (CurrentView as PageView)?.HasChapters == true;
         NextChapterItem.IsEnabled = PreviousChapterItem.IsEnabled = open && chapters;
-        NextChapterItem.Text = _view is ReflowableView ? "Next section" : "Next chapter";
-        PreviousChapterItem.Text = _view is ReflowableView ? "Previous section" : "Previous chapter";
+        NextChapterItem.Text = CurrentView is ReflowableView ? "Next section" : "Next chapter";
+        PreviousChapterItem.Text = CurrentView is ReflowableView ? "Previous section" : "Previous chapter";
         ApplyContentsPane();
         ShowZoom();
         ShowStatus();
@@ -426,7 +693,7 @@ public sealed partial class MainWindow : Window
     {
         ContentsTree.RootNodes.Clear();
         _tocNodes = [];
-        var toc = _book?.Toc;
+        var toc = CurrentBook?.Toc;
         if (toc is null || toc.Count == 0)
         {
             ContentsEmpty.Visibility = Visibility.Visible;
@@ -457,25 +724,26 @@ public sealed partial class MainWindow : Window
                 _tocNodes.Add(((int)entry.Index, node));
             }
         }
+        SelectCurrentEntry();
     }
 
     private void OnContentsInvoked(TreeView sender, TreeViewItemInvokedEventArgs e)
     {
         if (e.InvokedItem is TreeViewNode { Content: TocRow row } && row.Entry.HasTarget)
         {
-            _view?.GoTo(row.Entry);
+            CurrentView?.GoTo(row.Entry);
         }
     }
 
     /// <summary>Selects the last Contents entry at or before the reader's place.</summary>
     private void SelectCurrentEntry()
     {
-        if (_view is null || _tocNodes.Count == 0)
+        if (CurrentView is null || _tocNodes.Count == 0)
         {
             return;
         }
         // The first entry of the furthest chapter reached: a spine item can hold several entries.
-        int index = _view.CurrentIndex, best = -1;
+        int index = CurrentView.CurrentIndex, best = -1;
         TreeViewNode? current = null;
         foreach (var (entryIndex, node) in _tocNodes)
         {
@@ -491,17 +759,22 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnPlaceChanged()
+    /// <summary>A tab in the background is saved when it is left or closed, not as it moves.</summary>
+    private void OnPlaceChanged(BookTab tab)
     {
+        if (!ReferenceEquals(tab, _tab))
+        {
+            return;
+        }
         ShowStatus();
         SelectCurrentEntry();
         _saveTimer.Stop();
         _saveTimer.Start();
     }
 
-    private void SavePosition()
+    private void SavePosition(BookTab? tab)
     {
-        if (_core is null || _book is null || _view?.Position is not { } position)
+        if (_core is null || tab?.Book is not { } book || tab.View?.Position is not { } position)
         {
             return;
         }
@@ -509,7 +782,7 @@ public sealed partial class MainWindow : Window
         {
             // A small JSON write; quick enough for the UI thread, and it keeps
             // the order of saves the same as the order of moves.
-            _core.SavePosition(_book.BookId, position);
+            _core.SavePosition(book.BookId, position);
             _saveFailed = false;
         }
         catch (FolioCoreException e)
@@ -525,15 +798,15 @@ public sealed partial class MainWindow : Window
 
     private void ShowStatus()
     {
-        if (_view is null || _book is null)
+        if (CurrentView is null || CurrentBook is null)
         {
-            StatusText.Text = "No book open";
+            StatusText.Text = _tab is { } opening ? $"Opening {Path.GetFileName(opening.Path)}…" : "No book open";
             DetailText.Text = "";
             return;
         }
-        StatusText.Text = _view.Location.Length > 0 ? _view.Location : "Opening…";
-        var progress = _view is ReflowableView epub ? epub.Progress : _view.Position?.Progress ?? 0;
-        string zoom = _view switch
+        StatusText.Text = CurrentView.Location.Length > 0 ? CurrentView.Location : "Opening…";
+        var progress = CurrentView is ReflowableView epub ? epub.Progress : CurrentView.Position?.Progress ?? 0;
+        string zoom = CurrentView switch
         {
             PageView pdf => $" · {Percent(pdf.EffectiveScale)} zoom",
             _ => $" · Text {_settings.TextSize} px",
@@ -585,6 +858,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowNotice(InfoBarSeverity severity, string title, string message, ButtonBase? action = null)
     {
+        _notices++;
         Notice.Severity = severity;
         Notice.Title = title;
         Notice.Message = message;
@@ -601,7 +875,7 @@ public sealed partial class MainWindow : Window
         static bool Down(VirtualKey key) =>
             InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         var focused = FocusManager.GetFocusedElement(Root.XamlRoot) as DependencyObject;
-        bool inReader = _view is not null && IsInReader(focused);
+        bool inReader = CurrentView is not null && IsInReader(focused);
         if (HandleKey(e.Key, Down(VirtualKey.Control), Down(VirtualKey.Shift), Down(VirtualKey.Menu), inReader, typing: focused is TextBox))
         {
             e.Handled = true;
@@ -643,22 +917,25 @@ public sealed partial class MainWindow : Window
         {
             switch (key)
             {
-                case VirtualKey.C: _ = CopyAsync(); return _view is not null;
+                case VirtualKey.C: _ = CopyAsync(); return CurrentView is not null;
                 case VirtualKey.F: OpenSearch(); return true;
                 case VirtualKey.O: _ = PickAndOpenAsync(); return true;
-                case VirtualKey.W: CloseBook(); return true;
+                case VirtualKey.W or VirtualKey.F4: CloseBook(); return true;
+                case VirtualKey.Tab: SelectAdjacentTab(shift ? -1 : 1); return true;
+                case VirtualKey.PageDown: SelectAdjacentTab(1); return true;
+                case VirtualKey.PageUp: SelectAdjacentTab(-1); return true;
                 case (VirtualKey)188: OpenSettings(); return true;               // Ctrl+,
                 case VirtualKey.B: ToggleContents(); return true;
                 case VirtualKey.G: _ = GoToPageAsync(); return true;
-                case VirtualKey.Add or (VirtualKey)187: _view?.Zoom(1); ShowZoom(); return true;       // Ctrl and +
-                case VirtualKey.Subtract or (VirtualKey)189: _view?.Zoom(-1); ShowZoom(); return true; // Ctrl and -
-                case VirtualKey.Number0 or VirtualKey.NumberPad0: _view?.ResetZoom(); ShowZoom(); return true;
+                case VirtualKey.Add or (VirtualKey)187: CurrentView?.Zoom(1); ShowZoom(); return true;       // Ctrl and +
+                case VirtualKey.Subtract or (VirtualKey)189: CurrentView?.Zoom(-1); ShowZoom(); return true; // Ctrl and -
+                case VirtualKey.Number0 or VirtualKey.NumberPad0: CurrentView?.ResetZoom(); ShowZoom(); return true;
                 case VirtualKey.Number1 or VirtualKey.NumberPad1: SetPdfZoom(0); return true;
                 case VirtualKey.Number2 or VirtualKey.NumberPad2: SetPdfZoom(-1); return true;
-                case VirtualKey.Right: _view?.Navigate(Forward ? Navigation.NextChapter : Navigation.PreviousChapter); return _view is not null;
-                case VirtualKey.Left: _view?.Navigate(Forward ? Navigation.PreviousChapter : Navigation.NextChapter); return _view is not null;
-                case VirtualKey.Home: _view?.Navigate(Navigation.Start); return _view is not null;
-                case VirtualKey.End: _view?.Navigate(Navigation.End); return _view is not null;
+                case VirtualKey.Right: CurrentView?.Navigate(Forward ? Navigation.NextChapter : Navigation.PreviousChapter); return CurrentView is not null;
+                case VirtualKey.Left: CurrentView?.Navigate(Forward ? Navigation.PreviousChapter : Navigation.NextChapter); return CurrentView is not null;
+                case VirtualKey.Home: CurrentView?.Navigate(Navigation.Start); return CurrentView is not null;
+                case VirtualKey.End: CurrentView?.Navigate(Navigation.End); return CurrentView is not null;
             }
             return false;
         }
@@ -671,7 +948,7 @@ public sealed partial class MainWindow : Window
                 ToggleFullScreen();
                 return true;
         }
-        if (_view is null || !inReader)
+        if (CurrentView is null || !inReader)
         {
             return false;
         }
@@ -690,7 +967,7 @@ public sealed partial class MainWindow : Window
         };
         if (navigation is { } n)
         {
-            _view.Navigate(n);
+            CurrentView.Navigate(n);
             return true;
         }
         return false;
@@ -699,23 +976,23 @@ public sealed partial class MainWindow : Window
     // ------------------------------------------------------------------
     // Book and View menus
 
-    private void OnNextPage(object sender, RoutedEventArgs e) => _view?.Navigate(Navigation.NextPage);
+    private void OnNextPage(object sender, RoutedEventArgs e) => CurrentView?.Navigate(Navigation.NextPage);
 
-    private void OnPreviousPage(object sender, RoutedEventArgs e) => _view?.Navigate(Navigation.PreviousPage);
+    private void OnPreviousPage(object sender, RoutedEventArgs e) => CurrentView?.Navigate(Navigation.PreviousPage);
 
-    private void OnNextChapter(object sender, RoutedEventArgs e) => _view?.Navigate(Navigation.NextChapter);
+    private void OnNextChapter(object sender, RoutedEventArgs e) => CurrentView?.Navigate(Navigation.NextChapter);
 
-    private void OnPreviousChapter(object sender, RoutedEventArgs e) => _view?.Navigate(Navigation.PreviousChapter);
+    private void OnPreviousChapter(object sender, RoutedEventArgs e) => CurrentView?.Navigate(Navigation.PreviousChapter);
 
-    private void OnStart(object sender, RoutedEventArgs e) => _view?.Navigate(Navigation.Start);
+    private void OnStart(object sender, RoutedEventArgs e) => CurrentView?.Navigate(Navigation.Start);
 
-    private void OnEnd(object sender, RoutedEventArgs e) => _view?.Navigate(Navigation.End);
+    private void OnEnd(object sender, RoutedEventArgs e) => CurrentView?.Navigate(Navigation.End);
 
     private async void OnGoToPage(object sender, RoutedEventArgs e) => await GoToPageAsync();
 
     private async Task GoToPageAsync()
     {
-        if (_view is not PageView pdf)
+        if (CurrentView is not PageView pdf)
         {
             return;
         }
@@ -751,7 +1028,7 @@ public sealed partial class MainWindow : Window
             box.Focus(FocusState.Programmatic);
             box.SelectAll();
         };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary && page >= 0 && ReferenceEquals(_view, pdf))
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary && page >= 0 && ReferenceEquals(CurrentView, pdf))
         {
             pdf.GoToPage(page);
             pdf.FocusReader();
@@ -760,19 +1037,19 @@ public sealed partial class MainWindow : Window
 
     private void OnZoomIn(object sender, RoutedEventArgs e)
     {
-        _view?.Zoom(1);
+        CurrentView?.Zoom(1);
         ShowZoom();
     }
 
     private void OnZoomOut(object sender, RoutedEventArgs e)
     {
-        _view?.Zoom(-1);
+        CurrentView?.Zoom(-1);
         ShowZoom();
     }
 
     private void OnActualSize(object sender, RoutedEventArgs e)
     {
-        _view?.ResetZoom();
+        CurrentView?.ResetZoom();
         ShowZoom();
     }
 
@@ -781,7 +1058,7 @@ public sealed partial class MainWindow : Window
     private void OnFitPage(object sender, RoutedEventArgs e) => SetPdfZoom(-1);
 
     /// <summary>False when pages progress right to left, where the Left arrow turns forward.</summary>
-    private bool Forward => _view is not PageView { RightToLeft: true };
+    private bool Forward => CurrentView is not PageView { RightToLeft: true };
 
     private void OnTwoPages(object sender, RoutedEventArgs e) => SetPageLayout(TwoPagesItem.IsChecked, null);
 
@@ -790,7 +1067,7 @@ public sealed partial class MainWindow : Window
     /// <summary>Shows pages side by side or not, and in which direction, and remembers it for this book.</summary>
     private void SetPageLayout(bool? twoPages, bool? rightToLeft)
     {
-        if (_view is not PageView view || _core is null || _book is not { } book)
+        if (CurrentView is not PageView view || _core is null || CurrentBook is not { } book)
         {
             return;
         }
@@ -811,7 +1088,7 @@ public sealed partial class MainWindow : Window
 
     private void SetPdfZoom(double zoom)
     {
-        if (_view is PageView pdf)
+        if (CurrentView is PageView pdf)
         {
             pdf.SetZoom(zoom);
         }
@@ -820,12 +1097,12 @@ public sealed partial class MainWindow : Window
 
     private void ShowZoom()
     {
-        ZoomInItem.IsEnabled = _view?.CanZoomIn == true;
-        ZoomOutItem.IsEnabled = _view?.CanZoomOut == true;
-        ActualSizeItem.IsEnabled = _view is not null;
-        double setting = (_view as PageView)?.ZoomSetting ?? 1;
-        FitWidthItem.IsChecked = _view is PageView && setting == 0;
-        FitPageItem.IsChecked = _view is PageView && setting < 0;
+        ZoomInItem.IsEnabled = CurrentView?.CanZoomIn == true;
+        ZoomOutItem.IsEnabled = CurrentView?.CanZoomOut == true;
+        ActualSizeItem.IsEnabled = CurrentView is not null;
+        double setting = (CurrentView as PageView)?.ZoomSetting ?? 1;
+        FitWidthItem.IsChecked = CurrentView is PageView && setting == 0;
+        FitPageItem.IsChecked = CurrentView is PageView && setting < 0;
         ShowStatus();
     }
 
@@ -845,9 +1122,9 @@ public sealed partial class MainWindow : Window
     private void ApplyContentsPane()
     {
         bool full = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
-        bool visible = _settings.ContentsPaneVisible && _book is not null && !full;
+        bool visible = _settings.ContentsPaneVisible && CurrentBook is not null && !full;
         ContentsPaneItem.IsChecked = _settings.ContentsPaneVisible;
-        ContentsPaneItem.IsEnabled = _book is not null;
+        ContentsPaneItem.IsEnabled = CurrentBook is not null;
         ContentsPane.Visibility = ContentsSplitter.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         ContentsColumn.MinWidth = visible ? 240 : 0;
         ContentsColumn.Width = new GridLength(visible ? _settings.ContentsPaneWidth : 0);
@@ -861,9 +1138,10 @@ public sealed partial class MainWindow : Window
         bool full = AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen;
         AppWindow.SetPresenter(full ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);
         Menu.Visibility = StatusBar.Visibility = full ? Visibility.Collapsed : Visibility.Visible;
+        BookTabs.Visibility = !full && BookTabs.TabItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ApplyContentsPane();
         ApplySearchPane();
-        _view?.FocusReader();
+        CurrentView?.FocusReader();
     }
 
     // ------------------------------------------------------------------
@@ -871,7 +1149,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowEditCommands()
     {
-        CopyItem.IsEnabled = _view is ReflowableView || (_view as PageView)?.HasSelection == true;
+        CopyItem.IsEnabled = CurrentView is ReflowableView || (CurrentView as PageView)?.HasSelection == true;
         FindNextItem.IsEnabled = FindPreviousItem.IsEnabled = HitCount > 0;
     }
 
@@ -880,11 +1158,11 @@ public sealed partial class MainWindow : Window
     private async Task CopyAsync()
     {
         bool copied = false;
-        if (_view is PageView paged)
+        if (CurrentView is PageView paged)
         {
             copied = paged.CopySelection();
         }
-        else if (_view is ReflowableView reflowable && await reflowable.SelectedTextAsync() is { Length: > 0 } text)
+        else if (CurrentView is ReflowableView reflowable && await reflowable.SelectedTextAsync() is { Length: > 0 } text)
         {
             var package = new DataPackage();
             package.SetText(text);
@@ -902,17 +1180,18 @@ public sealed partial class MainWindow : Window
     private void OnToggleSearch(object sender, RoutedEventArgs e)
     {
         _searchVisible = !_searchVisible;
-        if (!_searchVisible)
+        if (!_searchVisible && _tab is { } tab)
         {
-            ClearSearch();
+            ClearSearch(tab);
         }
         ApplySearchPane();
     }
 
     /// <summary>Reflowable books, and paged books with a text layer (PDF, OCR'd DjVu): comics have none.</summary>
-    private bool Searchable => _view is not null && _book?.Searchable == true;
+    private bool Searchable => CurrentView is not null && CurrentBook?.Searchable == true;
 
-    private int HitCount => _view is ReflowableView ? _matches.Count : _hits.Count;
+    /// <summary>The selected tab's matches.</summary>
+    private int HitCount => _tab?.HitCount ?? 0;
 
     /// <summary>Ctrl+F: shows the Search pane and puts the cursor in the Find box.</summary>
     private void OpenSearch()
@@ -938,45 +1217,80 @@ public sealed partial class MainWindow : Window
 
     private void OnSearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args) => _ = SearchAsync(args.QueryText);
 
-    /// <summary>Stops a running search and removes its matches.</summary>
-    private void ClearSearch()
+    /// <summary>Shows a tab's search in the Search pane and status bar, if it is the selected tab.</summary>
+    private void ShowSearch(BookTab? tab)
     {
-        _searchCancel?.Cancel();
-        _searchCancel = null;
-        _hits.Clear();
-        _matches.Clear();
-        _sectionCounts.Clear();
-        _searchRows.Clear();
-        _currentHit = -1;
-        SearchProgress.Visibility = Visibility.Collapsed;
-        SearchSummary.Text = "";
-        SearchStatusText.Text = "";
-        (_view as PageView)?.SetHits([], -1);
-        (_view as ReflowableView)?.SetSearch(null, false, false);
-        ShowEditCommands();
-    }
-
-    /// <summary>
-    /// Searches the book in the background, page by page (paged books) or
-    /// section by section (reflowable books), listing matches as they are
-    /// found. The first match at or after the reader's place is shown as soon
-    /// as it is found. A new search, or closing the book, stops this one.
-    /// </summary>
-    private async Task SearchAsync(string query)
-    {
-        if (_core is null || _book is not { } book || _view is not { } view)
+        if (!ReferenceEquals(tab, _tab))
         {
             return;
         }
-        ClearSearch();
+        if (!ReferenceEquals(SearchResults.ItemsSource, tab?.Rows))
+        {
+            SearchResults.ItemsSource = tab?.Rows;
+            SearchBox.Text = tab?.Query ?? "";
+            MatchCaseBox.IsChecked = tab?.MatchCase == true;
+            WholeWordBox.IsChecked = tab?.WholeWord == true;
+            if (tab is { CurrentHit: >= 0 } && tab.CurrentHit < tab.Rows.Count)
+            {
+                SearchResults.SelectedIndex = tab.CurrentHit;
+                SearchResults.ScrollIntoView(tab.Rows[tab.CurrentHit]);
+            }
+        }
+        double progress = tab?.SearchProgress ?? -1;
+        SearchProgress.Visibility = progress >= 0 ? Visibility.Visible : Visibility.Collapsed;
+        SearchProgress.Value = Math.Max(progress, 0);
+        SearchSummary.Text = tab?.SearchSummary ?? "";
+        SearchStatusText.Text = tab?.SearchStatus ?? "";
+    }
+
+    /// <summary>Stops a tab's running search and removes its matches.</summary>
+    private void ClearSearch(BookTab tab)
+    {
+        tab.SearchCancel?.Cancel();
+        tab.SearchCancel = null;
+        tab.Hits.Clear();
+        tab.Matches.Clear();
+        tab.SectionCounts.Clear();
+        tab.Rows.Clear();
+        tab.CurrentHit = -1;
+        tab.Query = "";
+        tab.SearchProgress = -1;
+        tab.SearchSummary = "";
+        tab.SearchStatus = "";
+        (tab.View as PageView)?.SetHits([], -1);
+        (tab.View as ReflowableView)?.SetSearch(null, false, false);
+        ShowSearch(tab);
+        if (ReferenceEquals(tab, _tab))
+        {
+            ShowEditCommands();
+        }
+    }
+
+    /// <summary>
+    /// Searches the selected tab's book in the background, page by page
+    /// (paged books) or section by section (reflowable books), listing
+    /// matches as they are found. The first match at or after the reader's
+    /// place is shown as soon as it is found. The search carries on if
+    /// another tab is selected; a new search in the tab, or closing it, stops it.
+    /// </summary>
+    private async Task SearchAsync(string query)
+    {
+        if (_core is null || _tab is not { Book: { } book, View: { } view } tab)
+        {
+            return;
+        }
+        ClearSearch(tab);
         query = query.Trim();
         if (query.Length == 0)
         {
             return;
         }
         var cancel = new CancellationTokenSource();
-        _searchCancel = cancel;
+        tab.SearchCancel = cancel;
         bool matchCase = MatchCaseBox.IsChecked == true, wholeWord = WholeWordBox.IsChecked == true;
+        tab.Query = query;
+        tab.MatchCase = matchCase;
+        tab.WholeWord = wholeWord;
         var pages = view as PageView;
         var sections = view as ReflowableView;
         string unit = pages is null ? "section" : "page";
@@ -984,52 +1298,52 @@ public sealed partial class MainWindow : Window
         var labels = pages is null ? SectionLabels(book) : null;
         sections?.SetSearch(query, matchCase, wholeWord);
         bool shown = false, truncated = false, failed = false;
-        SearchProgress.Value = 0;
-        SearchProgress.Visibility = Visibility.Visible;
+        tab.SearchProgress = 0;
+        ShowSearch(tab);
         for (int index = 0; index < units && !cancel.IsCancellationRequested; index++)
         {
-            int i = index, before = HitCount;
+            int i = index, before = tab.HitCount;
             try
             {
                 if (pages is not null)
                 {
                     var found = await Task.Run(() => _core.SearchPage(book.BookId, (uint)i, query, matchCase, wholeWord));
-                    if (cancel.IsCancellationRequested || !ReferenceEquals(_view, view))
+                    if (cancel.IsCancellationRequested)
                     {
                         return;
                     }
                     foreach (var hit in found)
                     {
-                        if (_hits.Count >= MaxSearchHits)
+                        if (tab.Hits.Count >= MaxSearchHits)
                         {
                             truncated = true;
                             break;
                         }
-                        _hits.Add(new PageView.Hit(i, hit.Rects));
-                        _searchRows.Add(new SearchRow(_hits.Count - 1, i, $"Page {i + 1}", hit.Context));
+                        tab.Hits.Add(new PageView.Hit(i, hit.Rects));
+                        tab.Rows.Add(new SearchRow(tab.Hits.Count - 1, i, $"Page {i + 1}", hit.Context));
                     }
                     if (found.Count > 0)
                     {
-                        pages.SetHits(_hits, _currentHit);
+                        pages.SetHits(tab.Hits, tab.CurrentHit);
                     }
                 }
                 else
                 {
                     var found = await Task.Run(() => _core.SearchText(book.BookId, (uint)i, query, matchCase, wholeWord));
-                    if (cancel.IsCancellationRequested || !ReferenceEquals(_view, view))
+                    if (cancel.IsCancellationRequested)
                     {
                         return;
                     }
-                    _sectionCounts[i] = found.Count;
+                    tab.SectionCounts[i] = found.Count;
                     foreach (var hit in found)
                     {
-                        if (_matches.Count >= MaxSearchHits)
+                        if (tab.Matches.Count >= MaxSearchHits)
                         {
                             truncated = true;
                             break;
                         }
-                        _matches.Add((i, (int)hit.Ordinal));
-                        _searchRows.Add(new SearchRow(_matches.Count - 1, i, labels![i], hit.Context));
+                        tab.Matches.Add((i, (int)hit.Ordinal));
+                        tab.Rows.Add(new SearchRow(tab.Matches.Count - 1, i, labels![i], hit.Context));
                     }
                 }
             }
@@ -1039,19 +1353,20 @@ public sealed partial class MainWindow : Window
                 failed = true;
                 break;
             }
-            if (HitCount > before)
+            if (tab.HitCount > before)
             {
                 unitsWithHits++;
                 if (!shown && index >= start)
                 {
                     shown = true;
-                    SelectHit(before);
+                    SelectHit(tab, before);
                 }
             }
-            SearchProgress.Value = (index + 1.0) / units;
-            string progress = $"Searching: {index + 1} of {units} {unit}s, {Matches(HitCount)}";
-            SearchSummary.Text = progress;
-            SearchStatusText.Text = progress;
+            tab.SearchProgress = (index + 1.0) / units;
+            string progress = $"Searching: {index + 1} of {units} {unit}s, {Matches(tab.HitCount)}";
+            tab.SearchSummary = progress;
+            tab.SearchStatus = progress;
+            ShowSearch(tab);
             if (truncated)
             {
                 break;
@@ -1061,24 +1376,29 @@ public sealed partial class MainWindow : Window
         {
             return;
         }
-        SearchProgress.Visibility = Visibility.Collapsed;
-        if (!shown && HitCount > 0)
+        tab.SearchProgress = -1;
+        if (!shown && tab.HitCount > 0)
         {
-            SelectHit(0);
+            SelectHit(tab, 0);
         }
-        SearchSummary.Text = failed
-            ? $"Failed: the search stopped after {Matches(HitCount)}. The book may be damaged."
-            : HitCount == 0
-                ? $"No matches for \u201c{query}\u201d."
+        int count = tab.HitCount;
+        tab.SearchSummary = failed
+            ? $"Failed: the search stopped after {Matches(count)}. The book may be damaged."
+            : count == 0
+                ? $"No matches for “{query}”."
                 : truncated
                     ? $"Showing the first {MaxSearchHits:N0} matches."
-                    : $"{Matches(HitCount)} in {unitsWithHits} {(unitsWithHits == 1 ? unit : unit + "s")}.";
-        SearchStatusText.Text = failed ? "Search failed" : $"Search completed: {Matches(HitCount)}";
-        if (_currentHit >= 0)
+                    : $"{Matches(count)} in {unitsWithHits} {(unitsWithHits == 1 ? unit : unit + "s")}.";
+        tab.SearchStatus = failed ? "Search failed" : $"Search completed: {Matches(count)}";
+        ShowSearch(tab);
+        if (ReferenceEquals(tab, _tab))
         {
-            SearchResults.ScrollIntoView(_searchRows[_currentHit], ScrollIntoViewAlignment.Leading);
+            if (tab.CurrentHit >= 0)
+            {
+                SearchResults.ScrollIntoView(tab.Rows[tab.CurrentHit], ScrollIntoViewAlignment.Leading);
+            }
+            ShowEditCommands();
         }
-        ShowEditCommands();
     }
 
     /// <summary>
@@ -1087,9 +1407,9 @@ public sealed partial class MainWindow : Window
     /// section's text differently, so matches there may be marked in the
     /// wrong place: that is logged.
     /// </summary>
-    private void OnMatchesCounted(int index, int count)
+    private static void OnMatchesCounted(BookTab tab, int index, int count)
     {
-        if (_book is { } book && _sectionCounts.TryGetValue(index, out int expected) && expected != count)
+        if (tab.Book is { } book && tab.SectionCounts.TryGetValue(index, out int expected) && expected != count)
         {
             AppLog.Write($"Search: in section {index + 1} of {book.Path} the page found {count} matches and the core {expected}.");
         }
@@ -1124,33 +1444,36 @@ public sealed partial class MainWindow : Window
 
     private static string Matches(int count) => count == 1 ? "1 match" : $"{count:N0} matches";
 
-    private void SelectHit(int index)
+    private void SelectHit(BookTab tab, int index)
     {
-        if (index < 0 || index >= HitCount)
+        if (index < 0 || index >= tab.HitCount)
         {
             return;
         }
-        _currentHit = index;
-        if (_view is PageView view)
+        tab.CurrentHit = index;
+        if (tab.View is PageView view)
         {
-            view.SetHits(_hits, index);
+            view.SetHits(tab.Hits, index);
             view.ShowHit(index);
         }
-        else if (_view is ReflowableView sections)
+        else if (tab.View is ReflowableView sections)
         {
-            var (section, ordinal) = _matches[index];
+            var (section, ordinal) = tab.Matches[index];
             sections.ShowMatch(section, ordinal);
         }
-        SearchResults.SelectedIndex = index;
-        SearchResults.ScrollIntoView(_searchRows[index]);
-        ShowEditCommands();
+        if (ReferenceEquals(tab, _tab))
+        {
+            SearchResults.SelectedIndex = index;
+            SearchResults.ScrollIntoView(tab.Rows[index]);
+            ShowEditCommands();
+        }
     }
 
     private void OnSearchResultClicked(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is SearchRow row)
+        if (e.ClickedItem is SearchRow row && _tab is { } tab)
         {
-            SelectHit(row.Index);
+            SelectHit(tab, row.Index);
         }
     }
 
@@ -1161,13 +1484,14 @@ public sealed partial class MainWindow : Window
     /// <summary>F3 and Shift+F3: the next or previous match, wrapping at the ends.</summary>
     private void StepHit(int direction)
     {
-        if (HitCount == 0)
+        if (_tab is not { HitCount: > 0 } tab)
         {
             OpenSearch();
             return;
         }
-        int next = _currentHit < 0 ? 0 : (_currentHit + direction + HitCount) % HitCount;
-        SelectHit(next);
+        int count = tab.HitCount;
+        int next = tab.CurrentHit < 0 ? 0 : (tab.CurrentHit + direction + count) % count;
+        SelectHit(tab, next);
     }
 
     // ------------------------------------------------------------------
@@ -1188,7 +1512,11 @@ public sealed partial class MainWindow : Window
     /// <summary>Called by the Settings window after a reading setting changes.</summary>
     internal void OnReadingSettingsChanged()
     {
-        (_view as ReflowableView)?.SendStyle();
+        // Text size and fonts apply to every reflowable book, in the background tabs too.
+        foreach (var view in OpenTabs.Select(t => t.View).OfType<ReflowableView>())
+        {
+            view.SendStyle();
+        }
         ShowZoom();
     }
 
@@ -1210,8 +1538,9 @@ public sealed partial class MainWindow : Window
             ("Ctrl+F", "Find text (PDF-style books)"),
             ("F3 / Shift+F3", "Next or previous match"),
             ("Ctrl+C", "Copy the selected text; drag across a page to select, double-click for a word"),
-            ("Ctrl+O", "Open a book"),
-            ("Ctrl+W", "Close the book"),
+            ("Ctrl+O", "Open books, each in its own tab"),
+            ("Ctrl+W", "Close the book in the current tab; a middle click on a tab also closes it"),
+            ("Ctrl+Tab / Ctrl+Shift+Tab", "Next or previous tab (also Ctrl+Page Down / Ctrl+Page Up)"),
             ("F11", "Full screen; Escape leaves it"),
             ("Ctrl+,", "Settings"),
         };
@@ -1320,11 +1649,16 @@ public sealed partial class MainWindow : Window
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        // The open books stay in the settings, so they reopen in their tabs at the same places next time.
+        SaveOpenBooks();
         _closed = true;
+        _saveTimer.Stop();
         SaveLayout();
         _settingsWindow?.Close();
-        // The book stays the last book, so it reopens at the same place next time.
-        CloseCurrentBook(rememberLast: true);
+        foreach (var tab in OpenTabs.ToList())
+        {
+            CloseTabBook(tab);
+        }
         _core?.Dispose();
     }
 

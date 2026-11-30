@@ -7,8 +7,8 @@
     xmlns:controls="using:CommunityToolkit.WinUI.Controls"
     Title="Folio">
 
-    <!-- Document workspace (standard section 7): one book fills the content, with the
-         Contents pane on the left. With no book open, the content lists recent books. -->
+    <!-- Document workspace (standard section 7): open books in tabs, with the selected
+         book's Contents pane on the left. With no book open, the content lists recent books. -->
     <Grid x:Name="Root" Background="{ThemeResource JupiterWindowBrush}" PreviewKeyDown="OnPreviewKeyDown"
           AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
         <Grid.RowDefinitions>
@@ -23,6 +23,8 @@
                 <MenuFlyoutSubItem x:Name="RecentMenu" Text="Open recent" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem x:Name="CloseBookItem" Text="Close book" Click="OnCloseBook" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+W" />
+                <MenuFlyoutItem x:Name="CloseOtherBooksItem" Text="Close other books" Click="OnCloseOtherBooks" IsEnabled="False" />
+                <MenuFlyoutItem x:Name="CloseAllBooksItem" Text="Close all books" Click="OnCloseAllBooks" IsEnabled="False" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem Text="Settings" Click="OnSettings" KeyboardAcceleratorTextOverride="Ctrl+," />
                 <MenuFlyoutSeparator />
@@ -47,6 +49,9 @@
                 <MenuFlyoutSeparator />
                 <ToggleMenuFlyoutItem x:Name="TwoPagesItem" Text="Two pages" Click="OnTwoPages" IsEnabled="False" />
                 <ToggleMenuFlyoutItem x:Name="RightToLeftItem" Text="Right to left" Click="OnRightToLeft" IsEnabled="False" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem x:Name="NextTabItem" Text="Next tab" Click="OnNextTab" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+Tab" />
+                <MenuFlyoutItem x:Name="PreviousTabItem" Text="Previous tab" Click="OnPreviousTab" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+Shift+Tab" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem Text="Full screen" Click="OnFullScreen" KeyboardAcceleratorTextOverride="F11" />
             </MenuBarItem>
@@ -135,15 +140,25 @@
             <Grid x:Name="ReaderArea" Grid.Column="2">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <InfoBar x:Name="Notice" IsOpen="False" IsClosable="True" Margin="16,16,16,0" Visibility="Collapsed" />
+                <!-- One tab per open book (standard section 7). The tabs carry headers only:
+                     each book's view stays in ReaderHost, so switching keeps its place and state. -->
+                <TabView x:Name="BookTabs" Visibility="Collapsed" TabWidthMode="Equal" CanReorderTabs="True" CanDragTabs="False"
+                         IsAddTabButtonVisible="True" AddTabButtonClick="OnAddTabClick" TabCloseRequested="OnTabCloseRequested"
+                         SelectionChanged="OnTabSelectionChanged" Loaded="OnTabsLoaded" TabItemsChanged="OnTabItemsChanged" AutomationProperties.Name="Open books" />
 
-                <ContentPresenter x:Name="ReaderHost" Grid.Row="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                <InfoBar x:Name="Notice" Grid.Row="1" IsOpen="False" IsClosable="True" Margin="16,16,16,0" Visibility="Collapsed" />
+
+                <Grid x:Name="ReaderHost" Grid.Row="2" />
+
+                <ProgressRing x:Name="OpeningRing" Grid.Row="2" IsActive="False" Visibility="Collapsed"
+                              HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="Opening the book" />
 
                 <!-- No book open: open one, or pick up a recent one -->
-                <ScrollViewer x:Name="EmptyState" Grid.Row="1">
+                <ScrollViewer x:Name="EmptyState" Grid.Row="2">
                     <StackPanel Padding="24" MaxWidth="640" HorizontalAlignment="Left" Spacing="8">
                         <TextBlock Text="No book open" Style="{StaticResource JupiterPageHeadingTextStyle}" />
                         <TextBlock x:Name="EmptyText" Text="Open a book, or drop one on this window." Style="{StaticResource JupiterBodyTextStyle}" TextWrapping="Wrap" />

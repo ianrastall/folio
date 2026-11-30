@@ -475,6 +475,7 @@ public sealed partial class ReflowableView : UserControl, IReaderView
             "End" => VirtualKey.End,
             "Space" => VirtualKey.Space,
             "Escape" => VirtualKey.Escape,
+            "Tab" => VirtualKey.Tab,
             "NumpadAdd" => VirtualKey.Add,
             "NumpadSubtract" => VirtualKey.Subtract,
             "Equal" => (VirtualKey)187,

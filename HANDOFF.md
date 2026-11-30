@@ -1,6 +1,6 @@
 # Folio handoff
 
-Folio 0.10.1, 29 November 2026. Repository `D:/jupiter/folio`, branch `main`.
+Folio 0.11.0, 30 November 2026. Repository `D:/jupiter/folio`, branch `main`.
 
 ## Commands
 
@@ -64,7 +64,8 @@ The minimum OS is Windows 11 24H2 (10.0.26100). The Windows App SDK sets the upg
 - **PDF view.** A ScrollViewer over a Canvas. Only pages within two of the view have elements. Each is rendered by the core on a worker thread at the display's pixel density, nearest page first, and re-rendered on a zoom change; at most 48 megapixels per page. A scroll asked for before the canvas extent has grown is kept as a target until it lands, so restoring a position cannot be lost to layout timing.
 - **EPUB view.** WebView2 with its user data in `%LOCALAPPDATA%\folio\WebView2`. `https://folio.example/reader/*` serves the embedded reader page, and `https://folio.example/book/<n>/<path>` serves book files from the core. Everything else gets 403. The reader page shows one spine item at a time in a frame sandboxed without scripts, lays it out with CSS columns, and reports `{index, page, pageCount, fraction}`. Keys pressed in the book are forwarded to the main window's single shortcut handler. XHTML that is not well-formed XML is reloaded as HTML (`?as=html`).
 - **Positions** are `{index, fraction, progress, zoom}`. They are saved 1.5 s after the reader stops moving, and when a book closes or the app exits.
-- **Single instance.** A per-user mutex `Folio.SingleInstance`, also checked by the installer. A second launch passes its book through the named pipe `Folio.Open.<user SID>`.
+- **Single instance.** A per-user mutex `Folio.SingleInstance`, also checked by the installer. A second launch passes its book through the named pipe `Folio.Open.<user SID>`, and it opens in a new tab.
+- **Tabs** (0.11.0). `BookTab` holds one open book: path, `BookInfo`, view and its search (matches, rows, query, progress). A tab appears as soon as a book is asked for (spinner and "Opening…" until the core answers); a failed open removes it and shows the notice. The `TabView` carries headers only: every view lives in `ReaderHost` (a Grid), the selected one visible and the rest collapsed, so a tab keeps its place, selection and WebView2 page. A tab opened in the background gets its view the first time it is shown, because the reader page does not start in a collapsed WebView2. `SelectTab`/`SwitchTo` do the switching; the strip's `SelectionChanged` only follows a click, and is ignored before the strip has loaded (it can pick a tab of its own) and while a dragged tab is out of the list. The strip's own Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+F4 accelerators are cleared, since the window's key handler covers them (also when the key comes from the reader page). A background search carries on and its results show when its tab is selected. Only the selected tab saves its position as it moves; the others save when left or closed. `ui.json` keeps `OpenBooks` (tab order) and `ActiveBook`, updated on every open, close, reorder and switch; `LastBook` from 0.10 is read into them once.
 
 ## Data
 
@@ -72,7 +73,7 @@ The minimum OS is Windows 11 24H2 (10.0.26100). The Windows App SDK sets the upg
 
 ## Deployment
 
-Unpackaged, self-contained (.NET and Windows App SDK bundled), ReadyToRun, x64 only. Inno Setup, per user, AppId `{3E9B6A51-0C47-4C9E-9F2B-6A8D1E54F0C7}`, AppUserModelID `IanRastall.Folio`. It adds an "Open with" registration (ProgID `Folio.Book`) for `.pdf` and `.epub` without changing defaults. Not code-signed.
+Unpackaged, self-contained (.NET and Windows App SDK bundled), ReadyToRun, x64 only. Inno Setup, per user, AppId `{3E9B6A51-0C47-4C9E-9F2B-6A8D1E54F0C7}`, AppUserModelID `IanRastall.Folio`. Every extension in `formats::FORMATS` is listed once in the `Extensions` array at the top of `installer.iss`; from it the script writes `OpenWithProgids` (ProgID `Folio.Book`), `Applications\Folio.exe\SupportedTypes` and the `Capabilities\FileAssociations` of `Software\IanRastall\Folio\Capabilities`, registered under `RegisteredApplications` as `Folio`. That last one is what lists Folio in Settings > Apps > Default apps (`ms-settings:defaultapps?registeredAppUser=Folio`, opened from Folio's Settings). Defaults are never changed by the installer. A new extension goes in that array. Not code-signed.
 
 ## Known limitations and possible next work
 
@@ -84,6 +85,7 @@ Unpackaged, self-contained (.NET and Windows App SDK bundled), ReadyToRun, x64 o
 - Kindle: joint MOBI/KF8 files and HUFF/CDIC-compressed books are untested on real files. Black-on-transparent images (title pages) are hard to see on the dark theme.
 - Password-protected PDFs are refused; right-to-left page progression and vertical writing are not handled; fixed-layout EPUBs are shown reflowed; obfuscated fonts fall back to other fonts.
 - The Contents tree selects the current entry but does not scroll it into view.
+- Tabs: no reopen-closed-tab, and a tab cannot be dragged out into a window of its own.
 - No bookmarks or highlights.
 
 See [docs/validation.md](docs/validation.md) for exactly what was tested.

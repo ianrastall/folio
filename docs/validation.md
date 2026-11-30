@@ -1,5 +1,12 @@
 # Validation
 
+## 0.11.0 (30 November 2026): tabs, Default apps
+
+- Debug build with a scratch data folder: a comic, a DjVu book and a Word document opened from three launches each came up in its own tab, the newest selected. Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Page Down and Ctrl+Page Up moved one tab each, with focus in a paged book. The Word tab, opened while another was selected, showed its pages and Contents when selected.
+- Restoring: `ui.json` kept the tabs in order and the selected one; on restart all came back with the saved one selected. Before the fix in this release, a Word or ODT tab restored in the background stayed blank ("Opening…") when first selected, because its WebView2 page had started while collapsed; views are now made on first show, and a restored ODT tab selected from a second launch showed its pages.
+- The tab strip's own accelerators (Ctrl+F4, Ctrl+Tab, Ctrl+Shift+Tab, scoped to the strip) are cleared so a key moves one tab, not two.
+- Release installer (`build.ps1`: tests, binding check 20, publish, setup), installed over 0.10.1 silently: 0.11.0 in place, Start entry present, `HKCU\Software\RegisteredApplications\Folio` pointing at `Software\IanRastall\Folio\Capabilities` with all 35 extensions under `FileAssociations` (`Folio.Book`), plus `OpenWithProgids` and `SupportedTypes` as before. `ms-settings:defaultapps?registeredAppUser=Folio` opened; its page was not captured (the Settings window does not render to PrintWindow).
+
 ## 0.10.1 (29 November 2026): Open with for every extension
 
 - The installer lists Folio in Explorer's "Open with" for .pdb (PalmDOC), .text and .xht as well, so every extension Folio reads is listed (35). Checked in the registry after installing.

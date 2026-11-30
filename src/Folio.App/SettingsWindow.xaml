@@ -34,9 +34,16 @@
 
             <TextBlock Text="Startup" Style="{StaticResource JupiterSectionHeadingTextStyle}" Margin="0,32,0,12" />
             <StackPanel Spacing="4">
-                <ToggleSwitch x:Name="ReopenSwitch" Header="Reopen the last book" Toggled="OnReopenToggled" />
+                <ToggleSwitch x:Name="ReopenSwitch" Header="Reopen the books that were open" Toggled="OnReopenToggled" />
                 <TextBlock Style="{StaticResource JupiterCaptionTextStyle}" TextWrapping="Wrap"
-                           Text="When Folio starts, the book that was open when it closed opens at the same place." />
+                           Text="When Folio starts, the books that were open when it closed open again in their tabs, each at the same place." />
+            </StackPanel>
+
+            <TextBlock Text="File types" Style="{StaticResource JupiterSectionHeadingTextStyle}" Margin="0,32,0,12" />
+            <StackPanel Spacing="8">
+                <TextBlock Style="{StaticResource JupiterBodyTextStyle}" TextWrapping="Wrap"
+                           Text="Folio is in Explorer's Open with list for every type it reads. To open some or all of them in Folio by default, choose Folio for each type in Windows Settings." />
+                <Button Content="Open Default apps for Folio" Click="OnDefaultApps" HorizontalAlignment="Left" />
             </StackPanel>
         </StackPanel>
     </ScrollViewer>

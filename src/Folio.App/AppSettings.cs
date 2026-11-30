@@ -36,8 +36,15 @@ public sealed class AppSettings : Jupiter.UI.IAccentPreferences, Jupiter.UI.IThe
 
     public bool ReopenLastBook { get; set; } = true;
 
-    /// <summary>The book open when Folio last closed, or null.</summary>
+    /// <summary>Before 0.11: the one book open when Folio last closed. Read once into OpenBooks.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LastBook { get; set; }
+
+    /// <summary>The books open in tabs, in tab order, kept up to date as tabs open and close.</summary>
+    public List<string> OpenBooks { get; set; } = [];
+
+    /// <summary>The book in the selected tab, or null.</summary>
+    public string? ActiveBook { get; set; }
 
     public bool ContentsPaneVisible { get; set; } = true;
 
@@ -80,6 +87,16 @@ public sealed class AppSettings : Jupiter.UI.IAccentPreferences, Jupiter.UI.IThe
             settings.Font = "book";
         }
         settings.ContentsPaneWidth = Math.Clamp(settings.ContentsPaneWidth, 240, 800);
+        settings.OpenBooks ??= [];
+        if (settings.LastBook is { } last)
+        {
+            if (settings.OpenBooks.Count == 0)
+            {
+                settings.OpenBooks.Add(last);
+                settings.ActiveBook = last;
+            }
+            settings.LastBook = null;
+        }
         return settings;
     }
 

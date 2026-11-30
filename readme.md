@@ -17,7 +17,8 @@ Folio opens PDF, EPUB, Kindle books (MOBI, AZW3, AZW, PRC), DjVu, XPS and OpenXP
 - **Two pages and right to left** (View menu, for books with fixed pages): pages side by side in rows, the cover and any landscape spread on a row of their own; and, for manga, each pair read right to left with the Left arrow turning forward. Comics that ComicInfo.xml marks as manga read right to left from the start. Both choices are remembered for each book.
 - **DRM**: Folio does not remove DRM. For a protected book it names the scheme (Adobe, Readium LCP, Apple, Kindle) and the app that opens it, and offers Windows' Open with dialog.
 - **Library**: the recent books list shows how far you have read; your place is kept even after you clear the list. A moved or renamed book keeps its place too.
-- Folio reopens the last book where you left off. It also appears in Explorer's "Open with" list for every format it reads, without changing your default apps.
+- **Tabs**: each book opens in its own tab, from Open (several at once), drag and drop, Explorer or the recent list. Ctrl+Tab and Ctrl+Shift+Tab move between tabs, Ctrl+W or a middle click closes one, and tabs can be dragged into a new order. Each tab keeps its own place, Contents and search.
+- Folio reopens the books that were open, each in its tab where you left off. It appears in Explorer's "Open with" list for every format it reads, and under Settings > Apps > Default apps, where you can make it the default for any of those types (File > Settings > Open Default apps for Folio goes straight there). Installing never changes your default apps.
 
 Follows Jupiter style standard 1.1.
 
