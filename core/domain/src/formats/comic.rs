@@ -218,8 +218,9 @@ impl Pages for Comic {
     }
 }
 
-/// What ComicInfo.xml says: (title, writer).
-fn comic_info(xml: &str) -> (String, String) {
+/// What ComicInfo.xml says: (title, writer, read right to left). Manga
+/// marked `YesAndRightToLeft` is read right to left.
+fn comic_info(xml: &str) -> (String, String, bool) {
     let Ok(document) = roxmltree::Document::parse(xml) else { return Default::default() };
     let field = |name: &str| {
         document
@@ -235,7 +236,8 @@ fn comic_info(xml: &str) -> (String, String) {
         (false, true, _) => series,
         _ => title,
     };
-    (title, field("Writer"))
+    let right_to_left = field("Manga").eq_ignore_ascii_case("YesAndRightToLeft");
+    (title, field("Writer"), right_to_left)
 }
 
 pub fn load(path: &Path, kind: Kind) -> Result<Loaded> {
@@ -297,7 +299,7 @@ pub fn load(path: &Path, kind: Kind) -> Result<Loaded> {
                 .map_or((612.0, 792.0), |(w, h)| (w as f32 * POINTS_PER_PIXEL, h as f32 * POINTS_PER_PIXEL))
         })
         .collect();
-    let (info_title, writer) = info.as_deref().map(comic_info).unwrap_or_default();
+    let (info_title, writer, right_to_left) = info.as_deref().map(comic_info).unwrap_or_default();
     let title = if info_title.is_empty() {
         path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
     } else {
@@ -307,7 +309,7 @@ pub fn load(path: &Path, kind: Kind) -> Result<Loaded> {
         title,
         authors: writer,
         language: String::new(),
-        right_to_left: false,
+        right_to_left,
         pages,
         spine: Vec::new(),
         toc: Vec::new(),
@@ -427,6 +429,9 @@ mod tests {
 
         let loaded = load(&path, Kind::Zip).unwrap();
         assert_eq!((loaded.title.as_str(), loaded.authors.as_str()), ("Night Patrol #3", "Ada Writer"));
+        assert!(!loaded.right_to_left);
+        assert!(comic_info("<ComicInfo><Manga>YesAndRightToLeft</Manga></ComicInfo>").2);
+        assert!(!comic_info("<ComicInfo><Manga>Yes</Manga></ComicInfo>").2);
         assert_eq!(loaded.pages, [(30.0, 45.0); 3]);
         let Content::Paged(pages) = &loaded.content else { panic!() };
         // Page 1 is half-transparent green over white paper.

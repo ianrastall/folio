@@ -50,6 +50,18 @@ struct Entry {
     recent: bool,
     #[serde(default)]
     position: Option<Position>,
+    /// How the reader chose to lay out a paged book's pages, where they chose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    two_pages: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    right_to_left: Option<bool>,
+}
+
+/// How the reader chose to lay out a book's pages, where they chose.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PageLayout {
+    pub two_pages: Option<bool>,
+    pub right_to_left: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -140,6 +152,8 @@ impl Library {
                     last_opened: 0,
                     recent: true,
                     position: None,
+                    two_pages: None,
+                    right_to_left: None,
                 });
                 self.books.last_mut().expect("just pushed")
             }
@@ -163,6 +177,22 @@ impl Library {
             return Err(Error::new(ErrorKind::NotFound, "The book is not in the library."));
         };
         self.books[i].position = Some(position.sanitized());
+        self.save()
+    }
+
+    /// The page layout the reader chose for a book.
+    pub fn page_layout(&self, path: &Path) -> PageLayout {
+        self.find(&path.to_string_lossy())
+            .map(|i| PageLayout { two_pages: self.books[i].two_pages, right_to_left: self.books[i].right_to_left })
+            .unwrap_or_default()
+    }
+
+    pub fn save_page_layout(&mut self, path: &Path, two_pages: bool, right_to_left: bool) -> Result<()> {
+        let Some(i) = self.find(&path.to_string_lossy()) else {
+            return Err(Error::new(ErrorKind::NotFound, "The book is not in the library."));
+        };
+        self.books[i].two_pages = Some(two_pages);
+        self.books[i].right_to_left = Some(right_to_left);
         self.save()
     }
 
@@ -362,6 +392,8 @@ mod tests {
                 last_opened: i as i64,
                 recent: true,
                 position: None,
+                two_pages: None,
+                right_to_left: None,
             });
         }
         library.save().unwrap();

@@ -14,6 +14,7 @@ Folio opens PDF, EPUB, Kindle books (MOBI, AZW3, AZW, PRC), DjVu, XPS and OpenXP
 - **CHM** help files show their own pages, in the order and with the Contents of the help file's table of contents. Pages in older code pages (Cyrillic, Central European and others) are decoded by the help file's language.
 - **FB2** (also zipped as .fb2.zip or .fbz), **text**, **HTML** and **Markdown** are laid out as pages like EPUB. FB2 keeps its sections, poems, epigraphs, notes and pictures. Text files are decoded whatever their encoding, Project Gutenberg's header and licence are set aside, and chapters such as "CHAPTER IV" go in the Contents pane. Markdown headings go in the Contents pane too, and HTML and Markdown show the pictures beside them.
 - **Comic books** (CBZ, CBR, CB7, CBT) show their pages in order ("page2" before "page10"), with the title and writer from ComicInfo.xml when present.
+- **Two pages and right to left** (View menu, for books with fixed pages): pages side by side in rows, the cover and any landscape spread on a row of their own; and, for manga, each pair read right to left with the Left arrow turning forward. Comics that ComicInfo.xml marks as manga read right to left from the start. Both choices are remembered for each book.
 - **DRM**: Folio does not remove DRM. For a protected book it names the scheme (Adobe, Readium LCP, Apple, Kindle) and the app that opens it, and offers Windows' Open with dialog.
 - **Library**: the recent books list shows how far you have read; your place is kept even after you clear the list. A moved or renamed book keeps its place too.
 - Folio reopens the last book where you left off. It also appears in Explorer's "Open with" list for every format it reads, without changing your default apps.
@@ -30,7 +31,7 @@ Your library, reading positions and settings live in `%LOCALAPPDATA%\folio`. Upg
 
 | Keys | Action |
 | --- | --- |
-| Right / Left | Next or previous page |
+| Right / Left | Next or previous page (the other way round when reading right to left) |
 | Page Down / Page Up, Space / Shift+Space | Down or up a screen (PDF); next or previous page (EPUB) |
 | Ctrl+Right / Ctrl+Left | Next or previous chapter (PDF outline) or section (EPUB) |
 | Home / End | Beginning or end of the book |

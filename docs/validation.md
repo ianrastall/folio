@@ -1,5 +1,16 @@
 # Validation
 
+## 0.10.0 (29 November 2026): two pages, right to left
+
+- Rust tests: 75 in the core, 3 at the ABI; binding check 20. New tests cover:
+  - ComicInfo.xml `Manga` (`YesAndRightToLeft` reads right to left; `Yes` does not);
+  - a book's two-page and direction choice kept across reopening, and cleared again;
+  - the same through the ABI from C#.
+- In the published build, on *Amazing Spider-Man* 1004:
+  - Two pages, right to left: "Pages 2–3 of 30" on one row, page 2 on the right and page 3 on the left (checked against the archive's images).
+  - Left to right: the same pages swap sides, and the saved place (pages 2–3, fit page) is restored.
+  - Around the double-page spread (page 25), page 24 has no partner and stands alone at the pair height, and the spread fills the width on its own row.
+
 ## 0.9.1 (29 November 2026): fit each page
 
 - Two comics with one landscape spread each among portrait pages (*Amazing Spider-Man* 1004, *Batman 2026 Annual*), in the published build:

@@ -45,6 +45,9 @@
                 <ToggleMenuFlyoutItem x:Name="FitWidthItem" Text="Fit width" Click="OnFitWidth" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+1" />
                 <ToggleMenuFlyoutItem x:Name="FitPageItem" Text="Fit page" Click="OnFitPage" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+2" />
                 <MenuFlyoutSeparator />
+                <ToggleMenuFlyoutItem x:Name="TwoPagesItem" Text="Two pages" Click="OnTwoPages" IsEnabled="False" />
+                <ToggleMenuFlyoutItem x:Name="RightToLeftItem" Text="Right to left" Click="OnRightToLeft" IsEnabled="False" />
+                <MenuFlyoutSeparator />
                 <MenuFlyoutItem Text="Full screen" Click="OnFullScreen" KeyboardAcceleratorTextOverride="F11" />
             </MenuBarItem>
             <MenuBarItem Title="Book">

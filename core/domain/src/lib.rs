@@ -183,7 +183,11 @@ pub struct BookInfo {
     pub toc: Vec<TocEntry>,
     pub position: Option<Position>,
     pub language: String,
+    /// Pages progress right to left: the book's own direction (an EPUB's
+    /// spine, a comic's ComicInfo.xml), unless the reader chose otherwise.
     pub right_to_left: bool,
+    /// Paged books: two pages side by side, as the reader last chose for this book.
+    pub two_pages: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

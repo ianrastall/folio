@@ -107,6 +107,7 @@ pub fn book_to_message(info: &BookInfo) -> messages::BookInfo {
         position: info.position.as_ref().map(position_to_message),
         language: info.language.clone(),
         right_to_left: info.right_to_left,
+        two_pages: info.two_pages,
     }
 }
 

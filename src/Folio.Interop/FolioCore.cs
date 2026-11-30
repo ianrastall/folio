@@ -88,6 +88,10 @@ public sealed class FolioCore : IDisposable
             SearchPage = new SearchPage { BookId = bookId, Page = page, Query = query, MatchCase = matchCase, WholeWord = wholeWord },
         }).PageHits.Hits;
 
+    /// <summary>Paged books: remembers whether two pages are shown side by side and whether they progress right to left.</summary>
+    public void SavePageLayout(ulong bookId, bool twoPages, bool rightToLeft) =>
+        Call(new Request { SavePageLayout = new SavePageLayout { BookId = bookId, TwoPages = twoPages, RightToLeft = rightToLeft } });
+
     /// <summary>Reflowable books: the matches in one document of the reading order, each with its ordinal there.</summary>
     public IReadOnlyList<TextHit> SearchText(ulong bookId, uint index, string query, bool matchCase, bool wholeWord) =>
         Call(new Request

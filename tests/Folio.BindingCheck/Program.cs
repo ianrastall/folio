@@ -54,6 +54,11 @@ try
     Check(page.Pixels[0] == 255 && page.Pixels[3] == 255, "PDF page is opaque white paper");
     var hits = core.SearchPage(pdf.BookId, 0, "lamp", matchCase: false, wholeWord: true);
     Check(hits.Count == 3 && hits[0].Rects.Count == 1 && hits[0].Context.Contains("lamp on the desk"), "PDF search finds matches with places and context");
+    core.SavePageLayout(pdf.BookId, twoPages: true, rightToLeft: true);
+    core.CloseBook(pdf.BookId);
+    pdf = core.OpenBook(Path.Combine(books, "sample.pdf"));
+    Check(pdf.TwoPages && pdf.RightToLeft, "a book's page layout is remembered");
+    core.SavePageLayout(pdf.BookId, twoPages: false, rightToLeft: false);
     var r = hits[0].Rects[0];
     var word = core.SelectText(pdf.BookId, 0, r.Left + 0.01f, (r.Top + r.Bottom) / 2, r.Left + 0.01f, (r.Top + r.Bottom) / 2, byWord: true);
     Check(word.Text == "lamp", "a double-click selects the word");

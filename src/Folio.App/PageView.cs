@@ -50,9 +50,14 @@ public sealed partial class PageView : UserControl, IReaderView
     private readonly Canvas _canvas;
     private readonly Dictionary<int, Slot> _slots = [];
     private readonly int[] _targets;    // pages the outline points to, ascending
-    private double[] _tops = [], _widths = [], _heights = [];
+    // Pages are laid out in rows: one page each, or two side by side. For
+    // each page: its row's top and height, the first and last page of its
+    // row, and where the page itself sits.
+    private double[] _tops = [], _rowHeights = [], _pageTops = [], _lefts = [], _widths = [], _heights = [];
+    private int[] _rowStart = [], _rowEnd = [];
     /// <summary>Each page's scale: its own in the fit modes, so a landscape spread and a portrait page both fill the view.</summary>
     private double[] _scales = [];
+    private bool _twoPages, _rightToLeft;
     private double _zoom;               // 0 fit width, -1 fit page, otherwise a scale
     private Position? _restore;
     private double? _target;            // a vertical offset asked for but not yet reached
@@ -70,6 +75,8 @@ public sealed partial class PageView : UserControl, IReaderView
         _core = core;
         _book = book;
         _zoom = book.HasPosition ? book.Position.Zoom : 0;
+        _twoPages = book.TwoPages;
+        _rightToLeft = book.RightToLeft;
         _restore = book.HasPosition ? book.Position : null;
         _targets = [.. book.Toc.Where(e => e.HasTarget && e.Index < book.Pages.Count).Select(e => (int)e.Index).Distinct().Order()];
         _canvas = new Canvas();
@@ -127,8 +134,7 @@ public sealed partial class PageView : UserControl, IReaderView
 
     public double ZoomSetting => _zoom;
 
-    /// <summary>The scale in effect, 1 being the page's printed size.</summary>
-    /// <summary>The scale of the page being read.</summary>
+    /// <summary>The scale of the page being read, 1 being its printed size.</summary>
     public double EffectiveScale => _scales.Length == 0 ? 1 : _scales[Math.Clamp(CurrentIndex, 0, _scales.Length - 1)];
 
     public Position? Position
@@ -140,12 +146,34 @@ public sealed partial class PageView : UserControl, IReaderView
                 return _restore;
             }
             int page = TopPage();
-            double fraction = Math.Clamp((Offset - (_tops[page] - Gap / 2)) / _heights[page], 0, 1);
+            double fraction = Math.Clamp((Offset - (_tops[page] - Gap / 2)) / _rowHeights[page], 0, 1);
             return new Position { Index = (uint)page, Fraction = fraction, Progress = (CurrentIndex + 1.0) / PageCount, Zoom = _zoom };
         }
     }
 
-    public string Location => $"Page {CurrentIndex + 1} of {PageCount}";
+    public string Location
+    {
+        get
+        {
+            int page = CurrentIndex;
+            return _laidOut && _rowEnd[page] != page
+                ? $"Pages {page + 1}\u2013{_rowEnd[page] + 1} of {PageCount}"
+                : $"Page {page + 1} of {PageCount}";
+        }
+    }
+
+    /// <summary>Two pages side by side in rows; a book's cover, and landscape pages (spreads), stand alone.</summary>
+    public bool TwoPages => _twoPages;
+
+    /// <summary>Pages progress right to left (manga): the first page of a pair is on the right.</summary>
+    public bool RightToLeft => _rightToLeft;
+
+    public void SetPageLayout(bool twoPages, bool rightToLeft)
+    {
+        _twoPages = twoPages;
+        _rightToLeft = rightToLeft;
+        Relayout();
+    }
 
     public int CurrentIndex => _laidOut ? PageAt(Offset + _scroll.ViewportHeight * 0.4) : (int)(_restore?.Index ?? 0);
 
@@ -176,23 +204,80 @@ public sealed partial class PageView : UserControl, IReaderView
 
         int count = pages.Count;
         _tops = new double[count];
+        _rowHeights = new double[count];
+        _pageTops = new double[count];
+        _lefts = new double[count];
         _widths = new double[count];
         _heights = new double[count];
         _scales = new double[count];
-        double y = PageMargin, maxWidth = 0;
-        for (int i = 0; i < count; i++)
+        _rowStart = new int[count];
+        _rowEnd = new int[count];
+        double W(int i) => Math.Max(1e-3, pages[i].Width * PointsToDips);
+        double H(int i) => Math.Max(1e-3, pages[i].Height * PointsToDips);
+        bool Landscape(int i) => pages[i].Width > pages[i].Height;
+
+        // Rows: with two pages, the cover stands alone, then portrait pages
+        // pair up; a landscape page (a spread already) has a row of its own.
+        var rows = new List<(int First, int Last)>();
+        for (int i = 0; i < count;)
         {
-            double w = Math.Max(1e-3, pages[i].Width * PointsToDips), h = Math.Max(1e-3, pages[i].Height * PointsToDips);
-            double scale = _zoom switch { 0 => width / w, < 0 => Math.Min(width / w, height / h), _ => _zoom };
-            _scales[i] = Math.Clamp(scale, MinScale, MaxScale);
-            _widths[i] = Math.Max(1, Math.Round(w * _scales[i]));
-            _heights[i] = Math.Max(1, Math.Round(h * _scales[i]));
-            _tops[i] = y;
-            y += _heights[i] + Gap;
-            maxWidth = Math.Max(maxWidth, _widths[i]);
+            bool pair = _twoPages && i > 0 && i + 1 < count && !Landscape(i) && !Landscape(i + 1);
+            rows.Add((i, pair ? i + 1 : i));
+            i += pair ? 2 : 1;
+        }
+        var rowWidths = new double[rows.Count];
+        double y = PageMargin, maxWidth = 0;
+        for (int r = 0; r < rows.Count; r++)
+        {
+            var (a, b) = rows[r];
+            if (a == b)
+            {
+                // A lone portrait page among pairs takes half the width, like its neighbours.
+                double available = _twoPages && !Landscape(a) ? width / 2 : width;
+                _scales[a] = _zoom switch { 0 => available / W(a), < 0 => Math.Min(available / W(a), height / H(a)), _ => _zoom };
+            }
+            else
+            {
+                // A pair shares one height and, fitted, the width (and, fitting the page, the height).
+                double shared = width / (W(a) / H(a) + W(b) / H(b));
+                if (_zoom < 0)
+                {
+                    shared = Math.Min(shared, height);
+                }
+                _scales[a] = _zoom <= 0 ? shared / H(a) : _zoom;
+                _scales[b] = _zoom <= 0 ? shared / H(b) : _zoom;
+            }
+            double rowHeight = 0;
+            for (int i = a; i <= b; i++)
+            {
+                _scales[i] = Math.Clamp(_scales[i], MinScale, MaxScale);
+                _widths[i] = Math.Max(1, Math.Round(W(i) * _scales[i]));
+                _heights[i] = Math.Max(1, Math.Round(H(i) * _scales[i]));
+                rowHeight = Math.Max(rowHeight, _heights[i]);
+                rowWidths[r] += _widths[i];
+            }
+            for (int i = a; i <= b; i++)
+            {
+                _tops[i] = y;
+                _rowHeights[i] = rowHeight;
+                _pageTops[i] = y + Math.Round((rowHeight - _heights[i]) / 2);
+                _rowStart[i] = a;
+                _rowEnd[i] = b;
+            }
+            y += rowHeight + Gap;
+            maxWidth = Math.Max(maxWidth, rowWidths[r]);
         }
         _canvas.Width = Math.Max(_scroll.ViewportWidth, maxWidth + 2 * PageMargin);
         _canvas.Height = y - Gap + PageMargin;
+        // Each row centred; in a pair the first page is on the left, or on the right when pages progress right to left.
+        for (int r = 0; r < rows.Count; r++)
+        {
+            var (a, b) = rows[r];
+            double left = Math.Round((_canvas.Width - rowWidths[r]) / 2);
+            var (first, second) = _rightToLeft ? (b, a) : (a, b);
+            _lefts[first] = left;
+            _lefts[second] = left + (first == second ? 0 : _widths[first]);
+        }
         foreach (var (index, slot) in _slots)
         {
             Place(index, slot);
@@ -203,7 +288,8 @@ public sealed partial class PageView : UserControl, IReaderView
         if (keep is { } place)
         {
             int page = (int)Math.Min(place.Index, (uint)(count - 1));
-            vertical = Math.Clamp(_tops[page] - Gap / 2 + place.Fraction * _heights[page], 0, Math.Max(0, _canvas.Height - _scroll.ViewportHeight));
+            page = _rowStart[page];
+            vertical = Math.Clamp(_tops[page] - Gap / 2 + place.Fraction * _rowHeights[page], 0, Math.Max(0, _canvas.Height - _scroll.ViewportHeight));
             _target = vertical;
         }
         // One call for both axes: a second call before the first applies would undo it.
@@ -217,15 +303,15 @@ public sealed partial class PageView : UserControl, IReaderView
     {
         slot.Frame.Width = _widths[index];
         slot.Frame.Height = _heights[index];
-        Canvas.SetLeft(slot.Frame, PageLeft(index));
-        Canvas.SetTop(slot.Frame, _tops[index]);
+        Canvas.SetLeft(slot.Frame, _lefts[index]);
+        Canvas.SetTop(slot.Frame, _pageTops[index]);
         DrawMarks(index, slot);
     }
 
-    private double PageLeft(int index) => Math.Round((_canvas.Width - _widths[index]) / 2);
+    /// <summary>The first page of the last row whose top is at or above <paramref name="y"/>.</summary>
+    private int PageAt(double y) => _rowStart[LastPageAbove(y)];
 
-    /// <summary>The last page whose top is at or above <paramref name="y"/>.</summary>
-    private int PageAt(double y)
+    private int LastPageAbove(double y)
     {
         int lo = 0, hi = _tops.Length - 1;
         while (lo < hi)
@@ -261,7 +347,7 @@ public sealed partial class PageView : UserControl, IReaderView
             return;
         }
         double top = Offset, bottom = top + _scroll.ViewportHeight;
-        int first = PageAt(top), last = PageAt(bottom);
+        int first = PageAt(top), last = LastPageAbove(bottom);
         int keepFirst = Math.Max(0, first - 2), keepLast = Math.Min(PageCount - 1, last + 2);
         foreach (int index in _slots.Keys.Where(i => i < keepFirst || i > keepLast).ToList())
         {
@@ -406,8 +492,8 @@ public sealed partial class PageView : UserControl, IReaderView
         }
         double top = hit.Rects.Count > 0 ? hit.Rects.Min(r => r.Top) : 0;
         double left = hit.Rects.Count > 0 ? hit.Rects.Min(r => r.Left) : 0;
-        double y = _tops[hit.Page] + top * _heights[hit.Page] - _scroll.ViewportHeight / 3;
-        double x = PageLeft(hit.Page) + left * _widths[hit.Page] - _scroll.ViewportWidth / 3;
+        double y = _pageTops[hit.Page] + top * _heights[hit.Page] - _scroll.ViewportHeight / 3;
+        double x = _lefts[hit.Page] + left * _widths[hit.Page] - _scroll.ViewportWidth / 3;
         _target = Math.Clamp(y, 0, Math.Max(0, _canvas.Height - _scroll.ViewportHeight));
         _scroll.ChangeView(_canvas.Width > _scroll.ViewportWidth ? Math.Max(0, x) : null, _target, null, disableAnimation: true);
         DrawAllMarks();
@@ -468,7 +554,18 @@ public sealed partial class PageView : UserControl, IReaderView
             return null;
         }
         int page = onlyPage ?? PageAt(point.Y);
-        double left = PageLeft(page) + 1, top = _tops[page] + 1;
+        if (onlyPage is null)
+        {
+            // Of the row's pages, the one under the point.
+            for (int i = _rowStart[page]; i <= _rowEnd[page]; i++)
+            {
+                if (point.X >= _lefts[i] && point.X <= _lefts[i] + _widths[i])
+                {
+                    page = i;
+                }
+            }
+        }
+        double left = _lefts[page] + 1, top = _pageTops[page] + 1;
         double width = Math.Max(1, _widths[page] - 2), height = Math.Max(1, _heights[page] - 2);
         double fx = (point.X - left) / width, fy = (point.Y - top) / height;
         if (onlyPage is null && (fx < 0 || fx > 1 || fy < 0 || fy > 1))
@@ -642,10 +739,10 @@ public sealed partial class PageView : UserControl, IReaderView
         switch (navigation)
         {
             case Navigation.NextPage:
-                GoToPage(Math.Min(PageCount - 1, top + 1));
+                GoToPage(Math.Min(PageCount - 1, _rowEnd[top] + 1));
                 break;
             case Navigation.PreviousPage:
-                GoToPage(offset > _tops[top] - Gap / 2 + 2 ? top : Math.Max(0, top - 1));
+                GoToPage(offset > _tops[top] - Gap / 2 + 2 ? top : _rowStart[Math.Max(0, top - 1)]);
                 break;
             case Navigation.NextChapter:
                 if (_targets.FirstOrDefault(p => p > CurrentIndex, -1) is int next and >= 0)

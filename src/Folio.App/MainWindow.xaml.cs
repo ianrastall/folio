@@ -406,6 +406,9 @@ public sealed partial class MainWindow : Window
         }
         bool pdf = _view is PageView;
         GoToPageItem.IsEnabled = pdf;
+        TwoPagesItem.IsEnabled = RightToLeftItem.IsEnabled = pdf;
+        TwoPagesItem.IsChecked = (_view as PageView)?.TwoPages == true;
+        RightToLeftItem.IsChecked = (_view as PageView)?.RightToLeft == true;
         FindItem.IsEnabled = SearchPaneItem.IsEnabled = Searchable;
         ApplySearchPane();
         ShowEditCommands();
@@ -652,8 +655,8 @@ public sealed partial class MainWindow : Window
                 case VirtualKey.Number0 or VirtualKey.NumberPad0: _view?.ResetZoom(); ShowZoom(); return true;
                 case VirtualKey.Number1 or VirtualKey.NumberPad1: SetPdfZoom(0); return true;
                 case VirtualKey.Number2 or VirtualKey.NumberPad2: SetPdfZoom(-1); return true;
-                case VirtualKey.Right: _view?.Navigate(Navigation.NextChapter); return _view is not null;
-                case VirtualKey.Left: _view?.Navigate(Navigation.PreviousChapter); return _view is not null;
+                case VirtualKey.Right: _view?.Navigate(Forward ? Navigation.NextChapter : Navigation.PreviousChapter); return _view is not null;
+                case VirtualKey.Left: _view?.Navigate(Forward ? Navigation.PreviousChapter : Navigation.NextChapter); return _view is not null;
                 case VirtualKey.Home: _view?.Navigate(Navigation.Start); return _view is not null;
                 case VirtualKey.End: _view?.Navigate(Navigation.End); return _view is not null;
             }
@@ -674,8 +677,8 @@ public sealed partial class MainWindow : Window
         }
         Navigation? navigation = key switch
         {
-            VirtualKey.Right => Navigation.NextPage,
-            VirtualKey.Left => Navigation.PreviousPage,
+            VirtualKey.Right => Forward ? Navigation.NextPage : Navigation.PreviousPage,
+            VirtualKey.Left => Forward ? Navigation.PreviousPage : Navigation.NextPage,
             VirtualKey.Down => Navigation.LineDown,
             VirtualKey.Up => Navigation.LineUp,
             VirtualKey.PageDown => Navigation.ScreenDown,
@@ -776,6 +779,35 @@ public sealed partial class MainWindow : Window
     private void OnFitWidth(object sender, RoutedEventArgs e) => SetPdfZoom(0);
 
     private void OnFitPage(object sender, RoutedEventArgs e) => SetPdfZoom(-1);
+
+    /// <summary>False when pages progress right to left, where the Left arrow turns forward.</summary>
+    private bool Forward => _view is not PageView { RightToLeft: true };
+
+    private void OnTwoPages(object sender, RoutedEventArgs e) => SetPageLayout(TwoPagesItem.IsChecked, null);
+
+    private void OnRightToLeft(object sender, RoutedEventArgs e) => SetPageLayout(null, RightToLeftItem.IsChecked);
+
+    /// <summary>Shows pages side by side or not, and in which direction, and remembers it for this book.</summary>
+    private void SetPageLayout(bool? twoPages, bool? rightToLeft)
+    {
+        if (_view is not PageView view || _core is null || _book is not { } book)
+        {
+            return;
+        }
+        bool two = twoPages ?? view.TwoPages, reversed = rightToLeft ?? view.RightToLeft;
+        view.SetPageLayout(two, reversed);
+        TwoPagesItem.IsChecked = two;
+        RightToLeftItem.IsChecked = reversed;
+        try
+        {
+            _core.SavePageLayout(book.BookId, two, reversed);
+        }
+        catch (FolioCoreException ex)
+        {
+            AppLog.Write($"The page layout of {book.Path} could not be saved: {ex.Message}");
+        }
+        ShowStatus();
+    }
 
     private void SetPdfZoom(double zoom)
     {
@@ -1166,7 +1198,7 @@ public sealed partial class MainWindow : Window
     {
         var rows = new (string Key, string Action)[]
         {
-            ("Right / Left", "Next or previous page"),
+            ("Right / Left", "Next or previous page (the other way round when reading right to left)"),
             ("Page Down / Page Up, Space / Shift+Space", "Down or up a screen (PDF-style books); next or previous page (EPUB-style books)"),
             ("Down / Up", "Scroll a little (PDF-style books); next or previous page (EPUB-style books)"),
             ("Ctrl+Right / Ctrl+Left", "Next or previous chapter (PDF-style books) or section (EPUB-style books)"),

@@ -80,6 +80,7 @@ impl Core {
             position: None,
             language: loaded.language,
             right_to_left: loaded.right_to_left,
+            two_pages: false,
         };
         if info.title.is_empty() {
             info.title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -87,6 +88,9 @@ impl Core {
         let (size, fingerprint) = library::fingerprint(path).unwrap_or_default();
         let opened = Opened { title: info.title.clone(), authors: info.authors.clone(), format, size, fingerprint };
         info.position = lock(&self.library).record_open(path, opened).map(|p| clamp_position(&info, p));
+        let layout = lock(&self.library).page_layout(path);
+        info.two_pages = layout.two_pages.unwrap_or(false);
+        info.right_to_left = layout.right_to_left.unwrap_or(info.right_to_left);
         let spine = info.spine.iter().map(|item| item.path.clone()).collect();
         lock(&self.books).insert(id, Arc::new(OpenBook { path: path.to_owned(), content: loaded.content, spine }));
         Ok(info)
@@ -167,6 +171,12 @@ impl Core {
         lock(&self.library).save_position(&path, position)
     }
 
+    /// Remembers how the reader lays out a book's pages: side by side, and in which direction.
+    pub fn save_page_layout(&self, id: u64, two_pages: bool, right_to_left: bool) -> Result<()> {
+        let path = self.book(id)?.path.clone();
+        lock(&self.library).save_page_layout(&path, two_pages, right_to_left)
+    }
+
     /// The recent list, newest first, and any problem with the library file.
     pub fn recent(&self, limit: usize) -> (Vec<RecentBook>, Option<String>) {
         let library = lock(&self.library);
@@ -225,6 +235,22 @@ mod tests {
         assert!(problem.is_none());
         assert_eq!(recent[0].title, "A Sample Book");
         assert!(recent[0].exists);
+    }
+
+    #[test]
+    fn remembers_a_book_s_page_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = dir.path().join("book.epub");
+        fixtures::write_epub(&book, fixtures::EpubStyle::Epub3).unwrap();
+        let core = Core::new(dir.path(), &dir.path().join("absent-pdfium.dll"));
+        let info = core.open_book(&book).unwrap();
+        assert!(!info.two_pages && !info.right_to_left);
+        core.save_page_layout(info.id, true, true).unwrap();
+        let core = Core::new(dir.path(), &dir.path().join("absent-pdfium.dll"));
+        let again = core.open_book(&book).unwrap();
+        assert!(again.two_pages && again.right_to_left);
+        core.save_page_layout(again.id, false, false).unwrap();
+        assert!(!Core::new(dir.path(), &dir.path().join("absent-pdfium.dll")).open_book(&book).unwrap().right_to_left);
     }
 
     #[test]

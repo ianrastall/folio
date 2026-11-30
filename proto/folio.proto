@@ -34,7 +34,16 @@ message Request {
     SearchPage search_page = 9;
     SelectText select_text = 10;
     SearchText search_text = 11;
+    SavePageLayout save_page_layout = 12;
   }
+}
+
+// Paged books: remembers whether the reader shows two pages side by side,
+// and whether pages progress right to left.
+message SavePageLayout {
+  uint64 book_id = 1;
+  bool two_pages = 2;
+  bool right_to_left = 3;
 }
 
 // Opens a book in any supported format, records it as recently opened and returns its
@@ -220,12 +229,15 @@ message BookInfo {
   Position position = 10;
   // Reflowable books: the language tag, or empty.
   string language = 11;
-  // Reflowable books: true when pages progress right to left.
+  // True when pages progress right to left: the book's own direction (an
+  // EPUB's spine, a comic's ComicInfo.xml) unless the reader chose otherwise.
   bool right_to_left = 12;
   BookLayout layout = 13;
   string format_name = 14;
   // Whether the book's text can be searched and selected (PDF so far).
   bool searchable = 15;
+  // Paged books: two pages side by side, as the reader last chose for this book.
+  bool two_pages = 16;
 }
 
 message Resource {
