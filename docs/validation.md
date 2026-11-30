@@ -1,5 +1,9 @@
 # Validation
 
+## 0.10.1 (29 November 2026): Open with for every extension
+
+- The installer lists Folio in Explorer's "Open with" for .pdb (PalmDOC), .text and .xht as well, so every extension Folio reads is listed (35). Checked in the registry after installing.
+
 ## 0.10.0 (29 November 2026): two pages, right to left
 
 - Rust tests: 75 in the core, 3 at the ABI; binding check 20. New tests cover:

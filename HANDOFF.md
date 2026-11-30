@@ -1,6 +1,6 @@
 # Folio handoff
 
-Folio 0.10.0, 29 November 2026. Repository `D:/jupiter/folio`, branch `main`.
+Folio 0.10.1, 29 November 2026. Repository `D:/jupiter/folio`, branch `main`.
 
 ## Commands
 
