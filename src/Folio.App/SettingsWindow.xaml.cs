@@ -50,6 +50,7 @@ public sealed partial class SettingsWindow : Window
         ShowTextSize();
         TwoPagesSwitch.IsOn = _settings.TwoPages;
         ReopenSwitch.IsOn = _settings.ReopenLastBook;
+        ReadScannedSwitch.IsOn = _settings.ReadScannedText;
         _loading = false;
 
         // Standard 6.1: 720 × 720, minimum 560 × 480, centered on the main window's display.
@@ -121,6 +122,17 @@ public sealed partial class SettingsWindow : Window
         _settings.TwoPages = TwoPagesSwitch.IsOn;
         _settings.Save();
         _main.OnReadingSettingsChanged();
+    }
+
+    private void OnReadScannedToggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+        _settings.ReadScannedText = ReadScannedSwitch.IsOn;
+        _settings.Save();
+        _main.OnOcrSettingChanged();
     }
 
     private void OnReopenToggled(object sender, RoutedEventArgs e)

@@ -19,6 +19,9 @@ message CoreConfig {
   string data_dir = 1;
   // pdfium.dll by absolute path. Empty selects the copy beside the core DLL.
   string pdfium_path = 2;
+  // The bundled Tesseract folder (bin and tessdata inside). Empty selects
+  // the "tesseract" folder beside the program.
+  string tesseract_dir = 3;
 }
 
 message Request {
@@ -36,7 +39,26 @@ message Request {
     SearchText search_text = 11;
     SavePageLayout save_page_layout = 12;
     ExportBook export_book = 13;
+    OcrPage ocr_page = 14;
   }
+}
+
+// Paged books: reads a page's text by OCR when it has no text of its own,
+// so it can be searched, selected and exported; see core ocr/mod.rs. A page
+// read before is not read again. Replies with OcrResult; an Engine error
+// when no OCR engine can run.
+message OcrPage {
+  uint64 book_id = 1;
+  uint32 page = 2;
+}
+
+message OcrResult {
+  // The page has text of its own and was not read.
+  bool own_text = 1;
+  // Words found, how many both engines read alike, and how many were re-read.
+  uint32 words = 2;
+  uint32 agreed = 3;
+  uint32 reread = 4;
 }
 
 // Writes a book's text to a file: reflowable books document by document,
@@ -257,6 +279,8 @@ message BookInfo {
   bool searchable = 15;
   // Paged books: two pages side by side, as the reader last chose for this book.
   bool two_pages = 16;
+  // Paged books: pages without text of their own can be read by OCR.
+  bool ocr_available = 17;
 }
 
 message Resource {
@@ -328,5 +352,6 @@ message Response {
     PageHits page_hits = 8;
     Selection selection = 9;
     TextHits text_hits = 10;
+    OcrResult ocr = 11;
   }
 }

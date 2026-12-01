@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     The normal release command. It fails if a check, a test or a packaging
-    prerequisite (PDFium, Inno Setup) is missing. Outputs go to dist\.
+    prerequisite (PDFium, Tesseract, Inno Setup) is missing. Outputs go to dist\.
 
 .EXAMPLE
     pwsh build/build.ps1                # checks, tests, publish and installer
@@ -46,6 +46,8 @@ Push-Location $root
 try {
     Invoke-Step 'PDFium' { pwsh -NoProfile -File (Join-Path $PSScriptRoot 'fetch-pdfium.ps1') }
     $env:FOLIO_TEST_PDFIUM = Join-Path $root 'third_party\pdfium\bin\pdfium.dll'
+    Invoke-Step 'Tesseract' { pwsh -NoProfile -File (Join-Path $PSScriptRoot 'fetch-tesseract.ps1') }
+    $env:FOLIO_TEST_TESSERACT = Join-Path $root 'third_party\tesseract'
     if (-not $SkipChecks) {
         Invoke-Step 'cargo fmt' { cargo fmt --all --check }
         Invoke-Step 'cargo clippy' { cargo clippy --workspace --all-targets --locked --target-dir $target -- -D warnings }
@@ -69,7 +71,7 @@ try {
     Invoke-Step 'publish app' { dotnet publish src/Folio.App -c Release -o $appDir --nologo -v q }
 
     # Without the app's own .pri the published app crashes at startup.
-    foreach ($file in 'Folio.exe', 'Folio.pri', 'folio_ffi.dll', 'pdfium.dll', 'Assets/AppIcon.ico', 'Microsoft.Web.WebView2.Core.dll') {
+    foreach ($file in 'Folio.exe', 'Folio.pri', 'folio_ffi.dll', 'pdfium.dll', 'Assets/AppIcon.ico', 'Microsoft.Web.WebView2.Core.dll', 'tesseract/bin/tesseract.exe', 'tesseract/tessdata/fast/eng.traineddata', 'tesseract/tessdata/best/eng.traineddata') {
         if (-not (Test-Path (Join-Path $appDir $file))) { throw "The published folder is missing $file." }
     }
 

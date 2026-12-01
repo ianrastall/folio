@@ -168,6 +168,15 @@ pub fn dispatch(core: &Core, req: messages::Request) -> messages::Response {
             }
             done(core.export_book(e.book_id, format, Path::new(&e.path)))
         }
+        Some(C::OcrPage(o)) => match core.ocr_page(o.book_id, o.page) {
+            Ok(folio_core::OcrOutcome::OwnText) => {
+                ok(response::Result::Ocr(messages::OcrResult { own_text: true, ..Default::default() }))
+            }
+            Ok(folio_core::OcrOutcome::Read { words, agreed, reread }) => {
+                ok(response::Result::Ocr(messages::OcrResult { own_text: false, words, agreed, reread }))
+            }
+            Err(e) => domain_error(id, &e),
+        },
         Some(C::SearchText(q)) => {
             let options = SearchOptions { match_case: q.match_case, whole_word: q.whole_word };
             match core.search_text(q.book_id, q.index, &q.query, options) {
@@ -208,7 +217,12 @@ pub fn create(config: &messages::CoreConfig) -> Result<Core, Box<messages::Respo
     } else {
         PathBuf::from(&config.pdfium_path)
     };
-    Ok(Core::new(&data_dir, &pdfium))
+    let tesseract = if config.tesseract_dir.is_empty() {
+        folio_core::default_tesseract_path()
+    } else {
+        Some(PathBuf::from(&config.tesseract_dir))
+    };
+    Ok(Core::with_ocr(&data_dir, &pdfium, tesseract.as_deref()))
 }
 
 #[unsafe(no_mangle)]
@@ -454,6 +468,7 @@ mod tests {
         let config = messages::CoreConfig {
             data_dir: dir.to_str().unwrap().into(),
             pdfium_path: pdfium.to_str().unwrap().into(),
+            ..Default::default()
         }
         .encode_to_vec();
         let mut core = std::ptr::null_mut();

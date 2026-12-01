@@ -71,6 +71,8 @@ Source: "..\third_party\pdfium\LICENSE"; DestDir: "{app}\licenses\pdfium"; DestN
 Source: "..\third_party\pdfium\licenses\*"; DestDir: "{app}\licenses\pdfium"; Flags: ignoreversion
 ; UnRAR (for RAR comics) is used under its licence, which must ship with Folio.
 Source: "..\third_party\licenses\unrar-license.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+; Tesseract OCR and the libraries its DLLs come from.
+Source: "..\third_party\licenses\tesseract\*"; DestDir: "{app}\licenses\tesseract"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; AppUserModelID: "{#AppUserModelId}"

@@ -58,14 +58,14 @@ impl Word {
 /// A page's words in reading order, joined into one text with a space
 /// between words and a line break between lines.
 #[derive(Debug, Default)]
-pub(super) struct WordLayout {
+pub(crate) struct WordLayout {
     words: Vec<Word>,
     chars: Vec<char>,
 }
 
 impl WordLayout {
     /// Adds a word of the given line (numbers only need to differ between lines), in reading order.
-    pub(super) fn push(&mut self, text: &str, rect: TextRect, line: usize) {
+    pub(crate) fn push(&mut self, text: &str, rect: TextRect, line: usize) {
         let text = text.trim();
         if !text.is_empty() {
             self.words.push(Word { rect, line, start: 0, end: 0, text: text.to_owned(), spans: None });
@@ -73,7 +73,7 @@ impl WordLayout {
     }
 
     /// Adds a word with each character's left and right edge.
-    pub(super) fn push_spans(&mut self, text: &str, rect: TextRect, line: usize, spans: Vec<(f32, f32)>) {
+    pub(crate) fn push_spans(&mut self, text: &str, rect: TextRect, line: usize, spans: Vec<(f32, f32)>) {
         if text.is_empty() {
             return;
         }
@@ -82,11 +82,11 @@ impl WordLayout {
     }
 
     /// The page's text: words joined by spaces, lines by line breaks.
-    pub(super) fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         self.chars.iter().collect()
     }
 
-    pub(super) fn finish(&mut self) {
+    pub(crate) fn finish(&mut self) {
         let mut previous = None;
         for word in &mut self.words {
             if let Some(line) = previous {
@@ -119,7 +119,7 @@ impl WordLayout {
         rects.into_iter().map(|(_, r)| r).collect()
     }
 
-    pub(super) fn search(&self, query: &str, options: SearchOptions) -> Vec<PageHit> {
+    pub(crate) fn search(&self, query: &str, options: SearchOptions) -> Vec<PageHit> {
         let fold = |c: char| {
             if c.is_whitespace() {
                 ' '
@@ -175,7 +175,7 @@ impl WordLayout {
         Some(word.start + word.offset_at(point.x))
     }
 
-    pub(super) fn select(&self, from: PagePoint, to: PagePoint, by_word: bool) -> Selection {
+    pub(crate) fn select(&self, from: PagePoint, to: PagePoint, by_word: bool) -> Selection {
         let (Some(a), Some(b)) = (self.char_at(from), self.char_at(to)) else {
             return Selection::default();
         };

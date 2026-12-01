@@ -16,6 +16,12 @@ struct Cli {
     /// pdfium.dll to use; by default the one beside this program.
     #[arg(long, global = true)]
     pdfium: Option<PathBuf>,
+    /// The bundled Tesseract folder (bin\tesseract.exe, tessdata\); by default `tesseract` beside this program.
+    #[arg(long, global = true)]
+    tesseract: Option<PathBuf>,
+    /// Where OCR readings are kept; by default a throwaway folder.
+    #[arg(long, global = true)]
+    data: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -54,6 +60,8 @@ enum Command {
     },
     /// Writes a book's text as Markdown, plain text or Word, chosen by the output's extension (.md, .txt, .docx).
     Export { book: PathBuf, out: PathBuf },
+    /// Reads pages of a paged book by OCR and prints their text (pages from 1; all when none are given).
+    Ocr { book: PathBuf, pages: Vec<u32> },
     /// Writes the generated test books into a folder.
     Fixtures { folder: PathBuf },
 }
@@ -74,7 +82,9 @@ fn run(cli: Cli) -> Result<(), String> {
     let pdfium = cli.pdfium.or_else(folio_core::default_pdfium_path).ok_or("The program folder is unknown.")?;
     // A throwaway library, so checking books never changes the app's recent list.
     let scratch = std::env::temp_dir().join(format!("folio-cli-{}", std::process::id()));
-    let core = Core::new(&scratch, &pdfium);
+    let tesseract = cli.tesseract.or_else(folio_core::default_tesseract_path);
+    let data = cli.data.clone().unwrap_or_else(|| scratch.clone());
+    let core = Core::with_ocr(&data, &pdfium, tesseract.as_deref());
     let outcome = match cli.command {
         Command::Info { book } => info(&core, &book),
         Command::Contents { book } => contents(&core, &book),
@@ -84,10 +94,26 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Command::Fixtures { folder } => write_fixtures(&folder),
         Command::Export { book, out } => export(&core, &book, &out),
+        Command::Ocr { book, pages } => ocr(&core, &book, &pages),
         Command::Resource { book, path, out } => resource(&core, &book, &path, out.as_deref()),
     };
     let _ = std::fs::remove_dir_all(&scratch);
     outcome
+}
+
+fn ocr(core: &Core, book: &Path, pages: &[u32]) -> Result<(), String> {
+    let info = core.open_book(book).map_err(|e| e.message)?;
+    if !info.ocr_available {
+        return Err("This book has no pages to read by OCR, or no OCR engine is available.".into());
+    }
+    let all: Vec<u32> = (1..=info.pages.len() as u32).collect();
+    for &page in if pages.is_empty() { &all } else { pages } {
+        let index = page.checked_sub(1).ok_or("Pages are numbered from 1.")?;
+        let started = std::time::Instant::now();
+        let outcome = core.ocr_page(info.id, index).map_err(|e| e.message)?;
+        eprintln!("page {page}: {outcome:?} in {} ms", started.elapsed().as_millis());
+    }
+    Ok(())
 }
 
 fn export(core: &Core, book: &Path, out: &Path) -> Result<(), String> {

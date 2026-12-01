@@ -114,6 +114,10 @@ public sealed class FolioCore : IDisposable
     public void ExportBook(ulong bookId, ExportFormat format, string path) =>
         Call(new Request { ExportBook = new ExportBook { BookId = bookId, Format = format, Path = path } });
 
+    /// <summary>Reads a page's text by OCR when it has none of its own; see OcrPage in folio.proto.</summary>
+    public OcrResult OcrPage(ulong bookId, uint page) =>
+        Call(new Request { OcrPage = new OcrPage { BookId = bookId, Page = page } }).Ocr;
+
     public IReadOnlyList<FormatInfo> ListFormats() => Call(new Request { ListFormats = new ListFormats() }).Formats.Formats;
 
     public unsafe RenderedPage RenderPage(ulong bookId, uint page, uint width, uint height)

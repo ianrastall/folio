@@ -66,6 +66,7 @@ try
     Check(page.Pixels[0] == 255 && page.Pixels[3] == 255, "PDF page is opaque white paper");
     var hits = core.SearchPage(pdf.BookId, 0, "lamp", matchCase: false, wholeWord: true);
     Check(hits.Count == 3 && hits[0].Rects.Count == 1 && hits[0].Context.Contains("lamp on the desk"), "PDF search finds matches with places and context");
+    Check(core.OcrPage(pdf.BookId, 0).OwnText, "a PDF page with text is not read by OCR");
     core.SavePageLayout(pdf.BookId, twoPages: true, rightToLeft: true);
     core.CloseBook(pdf.BookId);
     pdf = core.OpenBook(Path.Combine(books, "sample.pdf"));

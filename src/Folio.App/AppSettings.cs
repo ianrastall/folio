@@ -36,6 +36,9 @@ public sealed class AppSettings : Jupiter.UI.IAccentPreferences, Jupiter.UI.IThe
 
     public bool ReopenLastBook { get; set; } = true;
 
+    /// <summary>Pages that are pictures are read by OCR as they are shown.</summary>
+    public bool ReadScannedText { get; set; } = true;
+
     /// <summary>The file type last exported to ("md", "txt" or "docx"), offered first next time.</summary>
     public string ExportType { get; set; } = "md";
 

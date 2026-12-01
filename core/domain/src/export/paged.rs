@@ -20,8 +20,10 @@ use super::{Block, Document, Inline, Style};
 use crate::TocEntry;
 use crate::book::TextLine;
 
-/// How much larger than body text a line must be to count as a heading.
+/// How much larger than body text a line must be to count as a heading:
+/// known type sizes, and sizes estimated from OCR word heights, which vary more.
 const HEADING_RATIO: f32 = 1.18;
+const ESTIMATED_HEADING_RATIO: f32 = 1.45;
 /// The longest line taken as a heading.
 const HEADING_CHARS: usize = 150;
 
@@ -71,25 +73,47 @@ pub(super) fn read(document: &mut Document, toc: &[TocEntry], pages: Vec<Vec<Tex
     }
 }
 
-/// Heading levels by type size (rounded to half a point), from the book's
-/// body size: the size most of its characters are set in.
-fn heading_levels(pages: &[Vec<TextLine>]) -> HashMap<u32, u8> {
-    let key = |size: f32| (size * 2.0).round() as u32;
-    let mut weight: HashMap<u32, usize> = HashMap::new();
-    for line in pages.iter().flatten() {
-        if line.size > 0.0 {
-            *weight.entry(key(line.size)).or_default() += line.text.chars().count();
-        }
-    }
-    let Some((&body, _)) = weight.iter().max_by_key(|(size, chars)| (**chars, std::cmp::Reverse(**size))) else {
-        return HashMap::new();
-    };
-    let mut larger: Vec<u32> = weight.keys().copied().filter(|&s| s as f32 >= body as f32 * HEADING_RATIO).collect();
-    larger.sort_unstable_by(|a, b| b.cmp(a));
-    larger.into_iter().enumerate().map(|(i, size)| (size, u8::try_from(i + 1).unwrap_or(6).min(6))).collect()
+/// Heading levels by type size, from the book's body size (the size most
+/// of its characters are set in). Known sizes are compared to the half
+/// point; sizes estimated by OCR to the nearest 2 points, need to be
+/// clearly larger, and give at most three levels.
+struct Levels {
+    /// Sizes per bin: 2 for half points, 0.5 for 2-point bins.
+    bins: f32,
+    levels: HashMap<u32, u8>,
 }
 
-fn pieces(lines: Vec<TextLine>, levels: &HashMap<u32, u8>) -> Vec<Piece> {
+impl Levels {
+    fn of(&self, line: &TextLine) -> Option<u8> {
+        if line.size <= 0.0 || line.text.chars().count() > HEADING_CHARS {
+            return None;
+        }
+        self.levels.get(&((line.size * self.bins).round() as u32)).copied()
+    }
+}
+
+fn heading_levels(pages: &[Vec<TextLine>]) -> Levels {
+    let lines = || pages.iter().flatten().filter(|l| l.size > 0.0);
+    let chars = |l: &TextLine| l.text.chars().count();
+    let estimated: usize = lines().filter(|l| l.estimated).map(chars).sum();
+    let known: usize = lines().filter(|l| !l.estimated).map(chars).sum();
+    let by_estimate = estimated > known;
+    let (bins, ratio, most) = if by_estimate { (0.5, ESTIMATED_HEADING_RATIO, 3) } else { (2.0, HEADING_RATIO, 6) };
+    let mut weight: HashMap<u32, usize> = HashMap::new();
+    for line in lines() {
+        *weight.entry((line.size * bins).round() as u32).or_default() += chars(line);
+    }
+    let Some((&body, _)) = weight.iter().max_by_key(|(size, chars)| (**chars, std::cmp::Reverse(**size))) else {
+        return Levels { bins, levels: HashMap::new() };
+    };
+    let mut larger: Vec<u32> = weight.keys().copied().filter(|&s| s as f32 >= body as f32 * ratio).collect();
+    larger.sort_unstable_by(|a, b| b.cmp(a));
+    let levels =
+        larger.into_iter().enumerate().map(|(i, size)| (size, u8::try_from(i + 1).unwrap_or(6).min(most))).collect();
+    Levels { bins, levels }
+}
+
+fn pieces(lines: Vec<TextLine>, levels: &Levels) -> Vec<Piece> {
     let mut lines: Vec<TextLine> = lines
         .into_iter()
         .map(|l| TextLine { text: l.text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}').to_owned(), ..l })
@@ -102,14 +126,22 @@ fn pieces(lines: Vec<TextLine>, levels: &HashMap<u32, u8>) -> Vec<Piece> {
         lines.pop();
     }
     let mut pieces: Vec<Piece> = Vec::new();
-    for line in lines {
+    // Sizes estimated by OCR vary from line to line, so there a heading is a
+    // large line on its own: two or more in a row are large body text.
+    let estimated = lines.iter().any(|l| l.estimated);
+    let levels: Vec<Option<u8>> = lines.iter().map(|l| if l.text.is_empty() { None } else { levels.of(l) }).collect();
+    for (i, line) in lines.into_iter().enumerate() {
         if line.text.is_empty() {
             pieces.push(Piece::Blank);
             continue;
         }
-        let level = (line.size > 0.0 && line.text.chars().count() <= HEADING_CHARS)
-            .then(|| levels.get(&((line.size * 2.0).round() as u32)).copied())
-            .flatten();
+        let mut level = levels[i];
+        if estimated && level.is_some() {
+            let neighbour = |j: Option<usize>| j.and_then(|j| levels.get(j).copied().flatten()).is_some();
+            if neighbour(i.checked_sub(1)) || neighbour(Some(i + 1)) {
+                level = None;
+            }
+        }
         match (level, pieces.last_mut()) {
             (Some(level), Some(Piece::Heading(previous, text))) if *previous == level => {
                 text.push(' ');
@@ -239,7 +271,7 @@ mod tests {
     use crate::export::plain_text;
 
     fn lines(text: &str, size: f32) -> Vec<TextLine> {
-        text.lines().map(|l| TextLine { text: l.to_owned(), size }).collect()
+        text.lines().map(|l| TextLine { text: l.to_owned(), size, estimated: false }).collect()
     }
 
     fn texts(document: &Document) -> Vec<String> {

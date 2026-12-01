@@ -7,10 +7,19 @@
     <CargoTargetDir>$(RepoRoot)target</CargoTargetDir>
     <NativeCoreDll>$(CargoTargetDir)\x86_64-pc-windows-msvc\$(CargoProfileDir)\folio_ffi.dll</NativeCoreDll>
     <PdfiumDll>$(RepoRoot)third_party\pdfium\bin\pdfium.dll</PdfiumDll>
+    <TesseractDir>$(RepoRoot)third_party\tesseract\</TesseractDir>
   </PropertyGroup>
 
   <Target Name="BuildNativeCore" BeforeTargets="AssignTargetPaths" Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipNativeBuild)' != 'true'">
     <Exec Condition="!Exists('$(PdfiumDll)')" Command="pwsh -NoProfile -File &quot;$(RepoRoot)build\fetch-pdfium.ps1&quot;" />
+    <Exec Condition="!Exists('$(TesseractDir)bin\tesseract.exe')" Command="pwsh -NoProfile -File &quot;$(RepoRoot)build\fetch-tesseract.ps1&quot;" />
+    <!-- Listed here, once fetched, so a fresh clone gets Tesseract beside the app in the tesseract folder. -->
+    <ItemGroup>
+      <_TesseractFile Include="$(TesseractDir)bin\**;$(TesseractDir)tessdata\**" />
+      <!-- Qualified metadata, so the Link batches over these files only, not every None item. -->
+      <None Include="@(_TesseractFile)" Link="tesseract\$([MSBuild]::MakeRelative('$(TesseractDir)', '%(_TesseractFile.FullPath)'))" Visible="false"
+            CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
     <!-- Cargo runs from the repository root so .cargo/config.toml (static CRT, CFG) applies. -->
     <Exec Command="cargo build -p folio_ffi --locked --target x86_64-pc-windows-msvc --target-dir &quot;$(CargoTargetDir)&quot; $(CargoProfileFlag)" WorkingDirectory="$(RepoRoot)" />
   </Target>

@@ -108,6 +108,7 @@ pub fn book_to_message(info: &BookInfo) -> messages::BookInfo {
         language: info.language.clone(),
         right_to_left: info.right_to_left,
         two_pages: info.two_pages,
+        ocr_available: info.ocr_available,
     }
 }
 

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["core/domain", "core/ffi", "cli"]
 
 [workspace.package]
-version = "0.14.0"
+version = "0.15.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -34,7 +34,7 @@ fast_image_resize = "6.2.0"
 tiff = "0.11.3"
 libchm = "0.3.1"
 ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] }
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_Storage_Xps", "Win32_Storage_Packaging_Opc", "Win32_Graphics_Printing", "Win32_Graphics_Imaging"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_Storage_Xps", "Win32_Storage_Packaging_Opc", "Win32_Graphics_Printing", "Win32_Graphics_Imaging", "Win32_System_WinRT", "Foundation", "Foundation_Collections", "Graphics_Imaging", "Media_Ocr", "Security_Cryptography", "Storage_Streams"] }
 
 [profile.release]
 panic = "unwind"

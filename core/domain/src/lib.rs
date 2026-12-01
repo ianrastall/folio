@@ -15,6 +15,7 @@ pub mod export;
 pub mod fixtures;
 pub mod formats;
 pub mod library;
+pub mod ocr;
 pub mod panics;
 mod paths;
 pub mod pdf;
@@ -30,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 pub use book::Layout;
 pub use drm::Drm;
-pub use reader::{Bitmap, Core};
+pub use reader::{Bitmap, Core, OcrOutcome};
 
 /// The kinds of expected failure. The shell words its messages from these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,6 +194,8 @@ pub struct BookInfo {
     pub right_to_left: bool,
     /// Paged books: two pages side by side, as the reader last chose for this book.
     pub two_pages: bool,
+    /// Paged books: pages without text of their own can be read by OCR.
+    pub ocr_available: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -215,6 +218,11 @@ pub fn default_data_dir() -> Option<PathBuf> {
 }
 
 /// `pdfium.dll` beside the running program.
+/// The bundled Tesseract: a `tesseract` folder beside the program.
+pub fn default_tesseract_path() -> Option<PathBuf> {
+    std::env::current_exe().ok()?.parent().map(|dir| dir.join("tesseract"))
+}
+
 pub fn default_pdfium_path() -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(|dir| dir.join("pdfium.dll"))
 }

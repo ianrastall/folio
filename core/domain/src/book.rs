@@ -51,6 +51,8 @@ pub struct SearchOptions {
 pub struct TextLine {
     pub text: String,
     pub size: f32,
+    /// The size is estimated (from OCR word heights) rather than known.
+    pub estimated: bool,
 }
 
 /// One match on a page: where it is, and the text around it.
@@ -84,10 +86,26 @@ pub trait Pages: Send + Sync {
         Ok(String::new())
     }
 
+    /// A page's own size in pixels, for formats whose pages are pictures
+    /// (comics, pictures, TIFF, DjVu); None when pages are drawn from
+    /// outlines at any size (PDF, XPS).
+    fn pixel_size(&self, _page: u32) -> Option<(u32, u32)> {
+        None
+    }
+
+    /// Whether a page has text of its own (a scanned PDF page has none).
+    fn page_has_text(&self, page: u32) -> Result<bool> {
+        Ok(self.searchable() && !self.text(page)?.trim().is_empty())
+    }
+
     /// A page's text as lines with their type size in points (0 when not
     /// known), for exporting. By default the lines of [`Pages::text`].
     fn lines(&self, page: u32) -> Result<Vec<TextLine>> {
-        Ok(self.text(page)?.lines().map(|text| TextLine { text: text.to_owned(), size: 0.0 }).collect())
+        Ok(self
+            .text(page)?
+            .lines()
+            .map(|text| TextLine { text: text.to_owned(), size: 0.0, estimated: false })
+            .collect())
     }
 
     /// The matches for `query` on one page. Formats without a text layer find nothing.

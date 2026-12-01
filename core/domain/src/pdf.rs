@@ -548,6 +548,11 @@ impl PdfEngine {
         Ok(layer.text(0, count).replace("\r\n", "\n").replace('\r', "\n").replace('\u{2}', "-"))
     }
 
+    /// Whether a page has any text.
+    pub fn page_has_text(&mut self, id: u64, page: u32) -> Result<bool> {
+        Ok(self.text_layer(id, page)?.char_count() > 0)
+    }
+
     /// A page's text as lines, each with the size of most of its type.
     pub fn page_lines(&mut self, id: u64, page: u32) -> Result<Vec<TextLine>> {
         let layer = self.text_layer(id, page)?;
@@ -558,7 +563,7 @@ impl PdfEngine {
         let mut finish = |text: &mut String, sizes: &mut Vec<f32>| {
             sizes.sort_by(f32::total_cmp);
             let size = sizes.get(sizes.len() / 2).copied().unwrap_or(0.0);
-            lines.push(TextLine { text: std::mem::take(text), size });
+            lines.push(TextLine { text: std::mem::take(text), size, estimated: false });
             sizes.clear();
         };
         for i in 0..count {

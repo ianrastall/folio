@@ -237,6 +237,13 @@ impl Comic {
 }
 
 impl Pages for Comic {
+    fn pixel_size(&self, page: u32) -> Option<(u32, u32)> {
+        if let Some((_, image)) = lock(&self.decoded).iter().find(|(p, _)| *p == page) {
+            return Some((image.width, image.height));
+        }
+        self.dimensions(page as usize)
+    }
+
     fn render(&self, page: u32, width: u32, height: u32) -> Result<Vec<u8>> {
         if page as usize >= self.names.len() {
             return Err(Error::new(ErrorKind::InvalidArgument, format!("The book has no page {}.", page + 1)));

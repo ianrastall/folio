@@ -139,6 +139,12 @@ struct DjvuBook {
 }
 
 impl Pages for DjvuBook {
+    fn pixel_size(&self, page: u32) -> Option<(u32, u32)> {
+        let source = self.page(page).ok()?;
+        let (w, h) = (u32::from(source.width()).max(1), u32::from(source.height()).max(1));
+        Some(if quarter_turn(source.rotation()) { (h, w) } else { (w, h) })
+    }
+
     fn render(&self, page: u32, width: u32, height: u32) -> Result<Vec<u8>> {
         let source = self.page(page)?;
         let (width, height) = (width.max(1), height.max(1));

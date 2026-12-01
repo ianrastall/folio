@@ -19,6 +19,7 @@ use crate::book::{Content, Layout, PageHit, PagePoint, SearchOptions, Selection}
 use crate::export;
 use crate::formats::{self, Engines, FormatInfo};
 use crate::library::{self, Library, Opened};
+use crate::ocr::{Ocr, OcrPage};
 use crate::textsearch::{self, TextHit};
 use crate::{BookInfo, Error, ErrorKind, Position, RecentBook, Result};
 
@@ -49,6 +50,28 @@ struct OpenBook {
     language: String,
     toc: Vec<crate::TocEntry>,
     page_count: u32,
+    /// Paged books: each page's size in points.
+    page_sizes: Vec<(f32, f32)>,
+    /// Names this file's pages in the OCR store: its fingerprint.
+    ocr_key: String,
+    /// Pages read by OCR, loaded from the store or read in this session.
+    ocr_pages: Mutex<HashMap<u32, Arc<OcrPage>>>,
+}
+
+/// What `Core::ocr_page` found for a page.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OcrOutcome {
+    /// The page has text of its own and was not read.
+    OwnText,
+    /// The page was read (now, or earlier and kept).
+    Read { words: u32, agreed: u32, reread: u32 },
+}
+
+/// Where a page's text comes from.
+enum PageText {
+    Own,
+    Ocr(Arc<OcrPage>),
+    None,
 }
 
 pub struct Core {
@@ -57,11 +80,18 @@ pub struct Core {
     books: Mutex<HashMap<u64, Arc<OpenBook>>>,
     /// Books closed by a contained panic, so later calls on them say why.
     stopped: Mutex<HashSet<u64>>,
+    ocr: Ocr,
 }
 
 impl Core {
     pub fn new(data_dir: &Path, pdfium_path: &Path) -> Self {
+        Self::with_ocr(data_dir, pdfium_path, crate::default_tesseract_path().as_deref())
+    }
+
+    /// A core whose bundled Tesseract is under `tesseract` (`bin\tesseract.exe`, `tessdata\`).
+    pub fn with_ocr(data_dir: &Path, pdfium_path: &Path, tesseract: Option<&Path>) -> Self {
         Self {
+            ocr: Ocr::new(data_dir, tesseract),
             engines: Engines::new(pdfium_path),
             library: Mutex::new(Library::open(data_dir)),
             books: Mutex::new(HashMap::new()),
@@ -111,12 +141,23 @@ impl Core {
             language: loaded.language,
             right_to_left: loaded.right_to_left,
             two_pages: false,
+            ocr_available: false,
         };
+        if info.layout == Layout::Paged && self.ocr.available() {
+            info.ocr_available = true;
+            info.searchable = true;
+        }
         if info.title.is_empty() {
             info.title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         }
         let (size, fingerprint) = library::fingerprint(path).unwrap_or_default();
-        let opened = Opened { title: info.title.clone(), authors: info.authors.clone(), format, size, fingerprint };
+        let opened = Opened {
+            title: info.title.clone(),
+            authors: info.authors.clone(),
+            format,
+            size,
+            fingerprint: fingerprint.clone(),
+        };
         info.position = lock(&self.library).record_open(path, opened).map(|p| clamp_position(&info, p));
         let layout = lock(&self.library).page_layout(path);
         info.two_pages = layout.two_pages.unwrap_or(false);
@@ -131,6 +172,9 @@ impl Core {
             language: info.language.clone(),
             toc: info.toc.clone(),
             page_count: u32::try_from(info.pages.len()).unwrap_or(u32::MAX),
+            page_sizes: info.pages.clone(),
+            ocr_key: if fingerprint.is_empty() { String::new() } else { format!("{fingerprint}-{size}") },
+            ocr_pages: Mutex::new(HashMap::new()),
         };
         lock(&self.books).insert(id, Arc::new(book));
         Ok(info)
@@ -188,21 +232,15 @@ impl Core {
         })
     }
 
-    /// Runs `work` on a paged book's pages, guarded like [`Core::guarded`].
-    fn with_pages<T>(&self, id: u64, work: impl FnOnce(&dyn crate::book::Pages) -> Result<T>) -> Result<T> {
-        self.guarded(id, |book| match &book.content {
-            Content::Paged(pages) => work(pages.as_ref()),
-            Content::Reflowable(_) => {
-                Err(Error::new(ErrorKind::InvalidArgument, "Reflowable books have no fixed pages."))
-            }
-        })
-    }
-
     /// Paged books: the matches for `query` on one page. The shell searches a
     /// book page by page, so the engine is free to draw pages in between and a
     /// search can stop at any page.
     pub fn search_page(&self, id: u64, page: u32, query: &str, options: SearchOptions) -> Result<Vec<PageHit>> {
-        self.with_pages(id, |pages| pages.search(page, query, options))
+        self.guarded(id, |book| match self.page_text(book, page)? {
+            PageText::Own => paged(book)?.search(page, query, options),
+            PageText::Ocr(read) => Ok(read.layout().search(query, options)),
+            PageText::None => Ok(Vec::new()),
+        })
     }
 
     /// Reflowable books: the matches for `query` in one document of the
@@ -229,7 +267,11 @@ impl Core {
 
     /// Paged books: the text between two points on a page.
     pub fn select_text(&self, id: u64, page: u32, from: PagePoint, to: PagePoint, by_word: bool) -> Result<Selection> {
-        self.with_pages(id, |pages| pages.select(page, from, to, by_word))
+        self.guarded(id, |book| match self.page_text(book, page)? {
+            PageText::Own => paged(book)?.select(page, from, to, by_word),
+            PageText::Ocr(read) => Ok(read.layout().select(from, to, by_word)),
+            PageText::None => Ok(Selection::default()),
+        })
     }
 
     /// Writes the book's text to `path` as Markdown, plain text or Word.
@@ -245,12 +287,63 @@ impl Core {
                         book.spine.iter().map(|path| crate::SpineItem { path: path.clone(), size: 0 }).collect();
                     export::read_reflowable(&source, resources.as_ref(), &spine)
                 }
-                Content::Paged(pages) => {
-                    export::read_paged(&source, book.page_count, export::pages_lines(pages.as_ref()))
-                }
+                Content::Paged(pages) => export::read_paged(&source, book.page_count, |page| {
+                    let own = pages.lines(page)?;
+                    if own.iter().any(|l| !l.text.trim().is_empty()) {
+                        return Ok(own);
+                    }
+                    let height = book.page_sizes.get(page as usize).map_or(792.0, |s| s.1);
+                    Ok(self.ocr_read(book, page).map(|read| read.lines(height)).unwrap_or_default())
+                }),
             }
         })?;
         export::write(&document, format, path)
+    }
+
+    /// Paged books: reads a page's text by OCR when it has none of its own,
+    /// through the cascade in [`crate::ocr`], and keeps it for search,
+    /// selection and export. A page read before is not read again.
+    pub fn ocr_page(&self, id: u64, page: u32) -> Result<OcrOutcome> {
+        self.guarded(id, |book| {
+            let pages = paged(book)?;
+            if page >= book.page_count {
+                return Err(Error::new(ErrorKind::InvalidArgument, format!("The book has no page {}.", page + 1)));
+            }
+            if pages.page_has_text(page)? {
+                return Ok(OcrOutcome::OwnText);
+            }
+            let read = match self.ocr_read(book, page) {
+                Some(read) => read,
+                None => {
+                    let size = book.page_sizes.get(page as usize).copied().unwrap_or((612.0, 792.0));
+                    let read = Arc::new(self.ocr.read(&book.ocr_key, pages.as_ref(), page, size)?);
+                    lock(&book.ocr_pages).insert(page, Arc::clone(&read));
+                    read
+                }
+            };
+            let words = u32::try_from(read.words.len()).unwrap_or(u32::MAX);
+            Ok(OcrOutcome::Read { words, agreed: read.agreed, reread: read.reread })
+        })
+    }
+
+    /// A page read by OCR earlier: in memory, or kept in the store.
+    fn ocr_read(&self, book: &OpenBook, page: u32) -> Option<Arc<OcrPage>> {
+        if let Some(read) = lock(&book.ocr_pages).get(&page) {
+            return Some(Arc::clone(read));
+        }
+        if book.ocr_key.is_empty() {
+            return None;
+        }
+        let read = Arc::new(self.ocr.cached(&book.ocr_key, page)?);
+        lock(&book.ocr_pages).insert(page, Arc::clone(&read));
+        Some(read)
+    }
+
+    fn page_text(&self, book: &OpenBook, page: u32) -> Result<PageText> {
+        if paged(book)?.page_has_text(page)? {
+            return Ok(PageText::Own);
+        }
+        Ok(self.ocr_read(book, page).map_or(PageText::None, PageText::Ocr))
     }
 
     pub fn save_position(&self, id: u64, position: Position) -> Result<()> {
@@ -272,6 +365,13 @@ impl Core {
 
     pub fn clear_recent(&self) -> Result<()> {
         lock(&self.library).clear_recent()
+    }
+}
+
+fn paged(book: &OpenBook) -> Result<&Arc<dyn crate::book::Pages>> {
+    match &book.content {
+        Content::Paged(pages) => Ok(pages),
+        Content::Reflowable(_) => Err(Error::new(ErrorKind::InvalidArgument, "Reflowable books have no fixed pages.")),
     }
 }
 
@@ -396,6 +496,9 @@ mod tests {
                 language: String::new(),
                 toc: Vec::new(),
                 page_count: 1,
+                page_sizes: vec![(612.0, 792.0)],
+                ocr_key: String::new(),
+                ocr_pages: Mutex::new(HashMap::new()),
             }),
         );
 

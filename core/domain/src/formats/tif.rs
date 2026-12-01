@@ -48,6 +48,8 @@ struct Tiff {
     ifds: Vec<usize>,
     /// Directories whose photometric interpretation is a palette.
     palettes: HashSet<usize>,
+    /// Each page's size in pixels.
+    pixels: Vec<(u32, u32)>,
     /// The last page decoded, kept for redrawing it at another size.
     decoded: Mutex<Option<(u32, Arc<Rgba>)>>,
 }
@@ -69,6 +71,7 @@ pub fn load(path: &Path) -> Result<Loaded> {
     let mut decoder = Decoder::new(source).map_err(damaged)?.with_limits(limits);
     let mut ifds = Vec::new();
     let mut pages = Vec::new();
+    let mut pixels = Vec::new();
     let mut index = 0;
     loop {
         let reduced = decoder.find_tag_unsigned::<u32>(Tag::NewSubfileType).ok().flatten().is_some_and(|t| t & 1 != 0);
@@ -76,6 +79,7 @@ pub fn load(path: &Path) -> Result<Loaded> {
             let (width, height) = decoder.dimensions().map_err(damaged)?;
             let (x_dpi, y_dpi) = resolution(&mut decoder);
             ifds.push(index);
+            pixels.push((width, height));
             pages.push((width as f32 * 72.0 / x_dpi, height as f32 * 72.0 / y_dpi));
         }
         if !decoder.more_images() || index + 1 >= MAX_PAGES {
@@ -102,6 +106,7 @@ pub fn load(path: &Path) -> Result<Loaded> {
             decoder: Mutex::new(decoder),
             ifds,
             palettes,
+            pixels,
             decoded: Mutex::new(None),
         })),
     })
@@ -181,6 +186,10 @@ impl Tiff {
 }
 
 impl Pages for Tiff {
+    fn pixel_size(&self, page: u32) -> Option<(u32, u32)> {
+        self.pixels.get(page as usize).copied()
+    }
+
     fn render(&self, page: u32, width: u32, height: u32) -> Result<Vec<u8>> {
         if page as usize >= self.ifds.len() {
             return Err(Error::new(ErrorKind::InvalidArgument, format!("The book has no page {}.", page + 1)));

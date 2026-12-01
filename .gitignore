@@ -7,8 +7,10 @@ obj/
 *.user
 __pycache__/
 
-# Third-party binaries are fetched by build/fetch-pdfium.ps1, never committed.
+# Third-party binaries are fetched by build/fetch-pdfium.ps1 and build/fetch-tesseract.ps1, never committed.
 /third_party/pdfium/
+/third_party/tesseract/
+/third_party/downloads/
 /third_party/*.tgz
 !/third_party/licenses/
 

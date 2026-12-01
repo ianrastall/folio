@@ -296,6 +296,28 @@ public sealed partial class MainWindow : Window
         if (info.Layout == BookLayout.Paged)
         {
             var paged = new PageView(_core, info);
+            if (info.OcrAvailable)
+            {
+                var ocr = new OcrReader(_core, info, DispatcherQueue) { Automatic = _settings.ReadScannedText };
+                ocr.Changed += () =>
+                {
+                    if (ReferenceEquals(tab, _tab) && !_closed)
+                    {
+                        ShowStatus();
+                        ReadAllItem.IsChecked = ocr.ReadingAll;
+                        ReadAllItem.IsEnabled = !ocr.Stopped;
+                    }
+                };
+                ocr.Unavailable += message =>
+                {
+                    if (!_ocrProblemShown && !_closed)
+                    {
+                        _ocrProblemShown = true;
+                        ShowNotice(InfoBarSeverity.Warning, "Scanned pages cannot be read", message);
+                    }
+                };
+                tab.Ocr = ocr;
+            }
             paged.SelectionChanged += () =>
             {
                 if (ReferenceEquals(tab, _tab))
@@ -465,6 +487,7 @@ public sealed partial class MainWindow : Window
     private void CloseTabBook(BookTab tab)
     {
         tab.Closed = true;
+        tab.Ocr?.Close();
         tab.SearchCancel?.Cancel();
         SavePosition(tab);
         if (tab.View is { } view)
@@ -862,6 +885,8 @@ public sealed partial class MainWindow : Window
         bool pdf = CurrentView is PageView;
         GoToPageItem.IsEnabled = pdf;
         TwoPagesItem.IsEnabled = RightToLeftItem.IsEnabled = pdf;
+        ReadAllItem.IsEnabled = _tab?.Ocr is { Stopped: false };
+        ReadAllItem.IsChecked = _tab?.Ocr?.ReadingAll == true;
         TwoPagesItem.IsChecked = (CurrentView as PageView)?.TwoPages == true;
         RightToLeftItem.IsChecked = (CurrentView as PageView)?.RightToLeft == true;
         FindItem.IsEnabled = SearchPaneItem.IsEnabled = Searchable;
@@ -958,6 +983,30 @@ public sealed partial class MainWindow : Window
         SelectCurrentEntry();
         _saveTimer.Stop();
         _saveTimer.Start();
+        if (tab.View is PageView paged)
+        {
+            tab.Ocr?.Near(paged.CurrentIndex);
+        }
+    }
+
+    private bool _ocrProblemShown;
+
+    private void OnReadAll(object sender, RoutedEventArgs e) => _tab?.Ocr?.ReadAll(ReadAllItem.IsChecked);
+
+    /// <summary>Settings changed whether scanned pages are read as they are shown.</summary>
+    public void OnOcrSettingChanged()
+    {
+        foreach (var tab in OpenTabs)
+        {
+            if (tab.Ocr is { } ocr)
+            {
+                ocr.Automatic = _settings.ReadScannedText;
+                if (ocr.Automatic && tab.View is PageView paged)
+                {
+                    ocr.Near(paged.CurrentIndex);
+                }
+            }
+        }
     }
 
     private void SavePosition(BookTab? tab)
@@ -993,6 +1042,10 @@ public sealed partial class MainWindow : Window
             return;
         }
         StatusText.Text = CurrentView.Location.Length > 0 ? CurrentView.Location : "Opening…";
+        if (_tab?.Ocr?.Status is { Length: > 0 } reading)
+        {
+            StatusText.Text += $" · {reading}";
+        }
         var progress = CurrentView is ReflowableView epub ? epub.Progress : CurrentView.Position?.Progress ?? 0;
         string zoom = CurrentView switch
         {

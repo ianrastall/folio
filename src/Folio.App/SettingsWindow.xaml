@@ -32,6 +32,13 @@
                 <ToggleSwitch x:Name="TwoPagesSwitch" Header="Two pages side by side when the window is wide enough" Toggled="OnTwoPagesToggled" />
             </StackPanel>
 
+            <TextBlock Text="Scanned pages" Style="{StaticResource JupiterSectionHeadingTextStyle}" Margin="0,32,0,12" />
+            <StackPanel Spacing="4">
+                <ToggleSwitch x:Name="ReadScannedSwitch" Header="Read the text of scanned pages as they are shown" Toggled="OnReadScannedToggled" />
+                <TextBlock Style="{StaticResource JupiterCaptionTextStyle}" TextWrapping="Wrap"
+                           Text="Pages that are pictures (scanned PDF pages, DjVu without text, comics, TIFF and image files) are read in the background by Windows OCR and Tesseract, so their text can be searched, selected, copied and exported. Each page is read once. Tesseract reads English; Windows OCR reads the languages installed for Windows. Book &gt; Read text of all pages reads a whole book." />
+            </StackPanel>
+
             <TextBlock Text="Startup" Style="{StaticResource JupiterSectionHeadingTextStyle}" Margin="0,32,0,12" />
             <StackPanel Spacing="4">
                 <ToggleSwitch x:Name="ReopenSwitch" Header="Reopen the books that were open" Toggled="OnReopenToggled" />

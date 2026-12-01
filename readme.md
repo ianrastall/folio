@@ -17,7 +17,8 @@ Folio opens PDF, EPUB, Kindle books (MOBI, AZW3, AZW, PRC), DjVu, XPS and OpenXP
 - **TIFF** (.tif, .tiff): every page of a multi-page TIFF, such as a scanned book or a fax, shown at its paper size from the file's resolution. Bilevel (including CCITT G4 fax), grey, colour, CMYK and palette pages; uncompressed, PackBits, LZW, Deflate, G4 and JPEG compression.
 - **Images** (PNG, JPEG, JFIF, GIF, WebP, BMP) open on their own as a book of one page, with the same zoom and fit modes. Animated GIF and WebP show their first frame.
 - **Two pages and right to left** (View menu, for books with fixed pages): pages side by side in rows, the cover and any landscape spread on a row of their own; and, for manga, each pair read right to left with the Left arrow turning forward. Comics that ComicInfo.xml marks as manga read right to left from the start. Both choices are remembered for each book.
-- **Export** (File > Export…, Ctrl+E): a book's text as Markdown, plain text or a Word document. Headings, bold, italic and other emphasis, lists, tables, links and pictures are kept where the format has them; Markdown pictures go in a folder beside the file. Books with fixed pages export the text of their pages, joined back into paragraphs, with headings from the Contents and, in PDF, from larger type. Pages that are only pictures have no text to export.
+- **Reading scanned pages (OCR)**: pages that are pictures (scanned PDF pages, DjVu without a text layer, comics, TIFF and image files) are read in the background as you reach them, so their text can be searched, selected, copied and exported. Each page is read by both Windows OCR and Tesseract; words they read alike are kept, and only the words they disagree on are read again at twice the size with Tesseract's most accurate model. Each page is read once and remembered. Book > Read text of all pages reads a whole book; Settings can turn the reading as you go off. Tesseract reads English; Windows OCR reads the languages installed for Windows.
+- **Export** (File > Export…, Ctrl+E): a book's text as Markdown, plain text or a Word document. Headings, bold, italic and other emphasis, lists, tables, links and pictures are kept where the format has them; Markdown pictures go in a folder beside the file. Books with fixed pages export the text of their pages, joined back into paragraphs, with headings from the Contents and, in PDF, from larger type. Scanned pages export the text read from them by OCR.
 - **DRM**: Folio does not remove DRM. For a protected book it names the scheme (Adobe, Readium LCP, Apple, Kindle) and the app that opens it, and offers Windows' Open with dialog.
 - **Library**: the recent books list shows how far you have read; your place is kept even after you clear the list. A moved or renamed book keeps its place too.
 - **Tabs**: each book opens in its own tab, from Open (several at once), drag and drop, Explorer or the recent list. Ctrl+Tab and Ctrl+Shift+Tab move between tabs, Ctrl+W or a middle click closes one, and tabs can be dragged into a new order. Each tab keeps its own place, Contents and search.
@@ -27,7 +28,7 @@ Follows Jupiter style standard 1.1.
 
 ## Not yet supported
 
-Password-protected PDFs, fixed-layout EPUB (shown reflowed), vertical writing, bookmarks and highlights, selecting text across PDF pages, and reopening a closed tab. Converted documents (Word, OpenDocument, RTF) keep their text and structure, not their page layout.
+OCR in languages other than English (Tesseract) and those installed for Windows (Windows OCR), password-protected PDFs, fixed-layout EPUB (shown reflowed), vertical writing, bookmarks and highlights, selecting text across PDF pages, and reopening a closed tab. Converted documents (Word, OpenDocument, RTF) keep their text and structure, not their page layout.
 
 ## Install
 
@@ -62,15 +63,15 @@ Your library, reading positions and settings live in `%LOCALAPPDATA%\folio`. Upg
 
 ## Build
 
-Windows 11 x64, .NET SDK 10.0.1xx (`global.json`), Rust 1.99.1 (`rust-toolchain.toml`), Visual Studio 2022+ C++ build tools, Inno Setup 6 and PowerShell 7. The shared [Jupiter.UI](https://github.com/ianrastall/jupiter-ui) must be cloned beside this repository as `jupiter-ui`.
+Windows 11 x64, .NET SDK 10.0.1xx (`global.json`), Rust 1.99.1 (`rust-toolchain.toml`), Visual Studio 2022+ C++ build tools, Inno Setup 6, PowerShell 7, 7-Zip, and GNU `strip` from MSYS2 or another MinGW toolchain (used once to strip Tesseract's DLLs). The shared [Jupiter.UI](https://github.com/ianrastall/jupiter-ui) must be cloned beside this repository as `jupiter-ui`.
 
 ```powershell
 pwsh build/build.ps1
 ```
 
-This runs rustfmt, Clippy, the Rust tests (including PDF rendering), the C# binding check, publishes the app and builds `dist\Folio-<version>-win-x64-setup.exe` with a portable zip. PDFium is fetched once into `third_party\pdfium`, checked against a pinned SHA-256.
+This runs rustfmt, Clippy, the Rust tests (including PDF rendering), the C# binding check, publishes the app and builds `dist\Folio-<version>-win-x64-setup.exe` with a portable zip. PDFium is fetched once into `third_party\pdfium` and Tesseract (the UB Mannheim build, with English models) into `third_party\tesseract`, each checked against pinned SHA-256 hashes.
 
-The `folio` CLI (`cargo run -p folio-cli -- --help`) shows a book's details and contents, draws a page to PNG, searches, exports a book (`folio export <book> out.md|.txt|.docx`), and writes the generated test books.
+The `folio` CLI (`cargo run -p folio-cli -- --help`) shows a book's details and contents, draws a page to PNG, searches, reads pages by OCR (`folio ocr <book> [pages]`), exports a book (`folio export <book> out.md|.txt|.docx`), and writes the generated test books.
 
 See [HANDOFF.md](HANDOFF.md) for the architecture, data formats and what was tested, and [docs/jupiter-exceptions.md](docs/jupiter-exceptions.md) for departures from the Jupiter defaults.
 

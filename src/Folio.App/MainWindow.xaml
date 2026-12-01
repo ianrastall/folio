@@ -68,6 +68,8 @@
                 <MenuFlyoutItem x:Name="EndItem" Text="End of book" Click="OnEnd" IsEnabled="False" KeyboardAcceleratorTextOverride="End" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem x:Name="GoToPageItem" Text="Go to page…" Click="OnGoToPage" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+G" />
+                <MenuFlyoutSeparator />
+                <ToggleMenuFlyoutItem x:Name="ReadAllItem" Text="Read text of all pages" Click="OnReadAll" IsEnabled="False" />
             </MenuBarItem>
             <MenuBarItem Title="Help">
                 <MenuFlyoutItem Text="Keyboard shortcuts" Click="OnShortcuts" KeyboardAcceleratorTextOverride="F1" />

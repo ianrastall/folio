@@ -35,8 +35,38 @@ third-party components, each under its own license.
   > and in source code comments of resulting package.
 
   Folio only reads RAR archives.
+- **Tesseract OCR** 5.4.0 (the UB Mannheim Windows build v5.4.0.20240606,
+  <https://github.com/UB-Mannheim/tesseract>): Google and the Tesseract
+  authors, Apache-2.0. Folio runs `tesseract.exe` as a separate program to
+  read the text of scanned pages. It is installed in the `tesseract` folder
+  with debug information removed, fetched and checked against a pinned
+  SHA-256 by `build/fetch-tesseract.ps1`. English models from tessdata
+  (fast) and tessdata_best (commit e12c65a9), Apache-2.0. The DLLs it loads,
+  each under its own licence, all installed in `licenses\tesseract`:
+  Leptonica 1.84.1 (BSD-2-Clause style), libarchive (BSD-2-Clause), libb2
+  (CC0-1.0), bzip2 (bzip2 licence), OpenSSL libcrypto 3 (Apache-2.0),
+  libdeflate (MIT), Expat (MIT), giflib 5.2.1 (MIT), libjpeg-turbo 3.0.1
+  (IJG, BSD-3-Clause, zlib), libpng 1.6.43 (libpng 2.0), libtiff 4.6.0
+  (libtiff), libwebp 1.4.0 (BSD-3-Clause, with Google's patent grant),
+  OpenJPEG 2.5.2 (BSD-2-Clause), LERC (Apache-2.0), LZ4 (BSD-2-Clause),
+  XZ Utils liblzma (0BSD), Zstandard (BSD-3-Clause), zlib 1.3 (zlib),
+  mingw-w64 winpthreads (MIT and BSD-3-Clause), the GCC runtime libraries
+  libgcc and libstdc++ (GPL-3.0 with the GCC Runtime Library Exception),
+  GNU libiconv (LGPL-2.1-or-later) and JBIG-KIT libjbig (GPL-2.0-or-later).
+  They are the binaries of the MSYS2 MINGW64 packages the UB Mannheim build
+  uses; their source code is available from the MSYS2 project
+  (<https://github.com/msys2/MINGW-packages>, source archives at
+  <https://repo.msys2.org/mingw/sources/>) and upstream: libiconv at
+  <https://ftp.gnu.org/pub/gnu/libiconv/>, JBIG-KIT at
+  <https://www.cl.cam.ac.uk/~mgk25/jbigkit/>, GCC at <https://gcc.gnu.org/>.
+  None of them is linked into Folio; they serve `tesseract.exe`, which Folio
+  starts as a separate process.
 
 ## Used from Windows
+
+- Windows OCR (`Windows.Media.Ocr`) reads scanned pages alongside
+  Tesseract, in the languages installed for the user's Windows profile.
+  Nothing is shipped.
 
 - XPS and OpenXPS documents are opened with the XPS Document API and drawn
   by the XPS rasterization service, both part of Windows. Nothing is shipped.
