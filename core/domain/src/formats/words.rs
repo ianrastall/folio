@@ -81,6 +81,11 @@ impl WordLayout {
         self.words.push(Word { rect, line, start: 0, end: 0, text: text.to_owned(), spans });
     }
 
+    /// The page's text: words joined by spaces, lines by line breaks.
+    pub(super) fn text(&self) -> String {
+        self.chars.iter().collect()
+    }
+
     pub(super) fn finish(&mut self) {
         let mut previous = None;
         for word in &mut self.words {

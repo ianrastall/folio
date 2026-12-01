@@ -22,6 +22,8 @@
                 <MenuFlyoutItem Text="Open…" Click="OnOpenFile" KeyboardAcceleratorTextOverride="Ctrl+O" />
                 <MenuFlyoutSubItem x:Name="RecentMenu" Text="Open recent" />
                 <MenuFlyoutSeparator />
+                <MenuFlyoutItem x:Name="ExportItem" Text="Export…" Click="OnExport" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+E" />
+                <MenuFlyoutSeparator />
                 <MenuFlyoutItem x:Name="CloseBookItem" Text="Close book" Click="OnCloseBook" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+W" />
                 <MenuFlyoutItem x:Name="CloseOtherBooksItem" Text="Close other books" Click="OnCloseOtherBooks" IsEnabled="False" />
                 <MenuFlyoutItem x:Name="CloseAllBooksItem" Text="Close all books" Click="OnCloseAllBooks" IsEnabled="False" />

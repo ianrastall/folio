@@ -7,6 +7,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use folio_core::book::SearchOptions;
+use folio_core::export::ExportFormat;
 use folio_core::{Core, Layout, fixtures};
 
 #[derive(Parser)]
@@ -51,6 +52,8 @@ enum Command {
         path: String,
         out: Option<PathBuf>,
     },
+    /// Writes a book's text as Markdown, plain text or Word, chosen by the output's extension (.md, .txt, .docx).
+    Export { book: PathBuf, out: PathBuf },
     /// Writes the generated test books into a folder.
     Fixtures { folder: PathBuf },
 }
@@ -80,10 +83,26 @@ fn run(cli: Cli) -> Result<(), String> {
             search(&core, &book, &query, SearchOptions { match_case, whole_word })
         }
         Command::Fixtures { folder } => write_fixtures(&folder),
+        Command::Export { book, out } => export(&core, &book, &out),
         Command::Resource { book, path, out } => resource(&core, &book, &path, out.as_deref()),
     };
     let _ = std::fs::remove_dir_all(&scratch);
     outcome
+}
+
+fn export(core: &Core, book: &Path, out: &Path) -> Result<(), String> {
+    let extension = out.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let format = match extension.as_str() {
+        "md" | "markdown" => ExportFormat::Markdown,
+        "txt" => ExportFormat::Text,
+        "docx" => ExportFormat::Word,
+        _ => return Err("Give the output a .md, .txt or .docx extension.".into()),
+    };
+    let info = core.open_book(book).map_err(|e| e.message)?;
+    let started = std::time::Instant::now();
+    core.export_book(info.id, format, out).map_err(|e| e.message)?;
+    println!("{} ({} ms)", out.display(), started.elapsed().as_millis());
+    Ok(())
 }
 
 fn info(core: &Core, book: &Path) -> Result<(), String> {

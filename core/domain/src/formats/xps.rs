@@ -97,6 +97,10 @@ impl Pages for XpsBook {
         self.text.is_some()
     }
 
+    fn text(&self, page: u32) -> Result<String> {
+        Ok(self.text.as_ref().map(|t| t.layout(page).text()).unwrap_or_default())
+    }
+
     fn search(&self, page: u32, query: &str, options: SearchOptions) -> Result<Vec<PageHit>> {
         Ok(self.text.as_ref().map(|t| t.layout(page).search(query, options)).unwrap_or_default())
     }

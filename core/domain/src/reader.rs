@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::book::{Content, Layout, PageHit, PagePoint, SearchOptions, Selection};
+use crate::export;
 use crate::formats::{self, Engines, FormatInfo};
 use crate::library::{self, Library, Opened};
 use crate::textsearch::{self, TextHit};
@@ -42,6 +43,12 @@ struct OpenBook {
     content: Content,
     /// Reflowable: the reading order's paths.
     spine: Vec<String>,
+    /// What an export needs to know about the book.
+    title: String,
+    authors: String,
+    language: String,
+    toc: Vec<crate::TocEntry>,
+    page_count: u32,
 }
 
 pub struct Core {
@@ -115,7 +122,17 @@ impl Core {
         info.two_pages = layout.two_pages.unwrap_or(false);
         info.right_to_left = layout.right_to_left.unwrap_or(info.right_to_left);
         let spine = info.spine.iter().map(|item| item.path.clone()).collect();
-        lock(&self.books).insert(id, Arc::new(OpenBook { path: path.to_owned(), content: loaded.content, spine }));
+        let book = OpenBook {
+            path: path.to_owned(),
+            content: loaded.content,
+            spine,
+            title: info.title.clone(),
+            authors: info.authors.clone(),
+            language: info.language.clone(),
+            toc: info.toc.clone(),
+            page_count: u32::try_from(info.pages.len()).unwrap_or(u32::MAX),
+        };
+        lock(&self.books).insert(id, Arc::new(book));
         Ok(info)
     }
 
@@ -213,6 +230,27 @@ impl Core {
     /// Paged books: the text between two points on a page.
     pub fn select_text(&self, id: u64, page: u32, from: PagePoint, to: PagePoint, by_word: bool) -> Result<Selection> {
         self.with_pages(id, |pages| pages.select(page, from, to, by_word))
+    }
+
+    /// Writes the book's text to `path` as Markdown, plain text or Word.
+    /// Reflowable books are read document by document, paged books page by
+    /// page from their text layer; see [`crate::export`].
+    pub fn export_book(&self, id: u64, format: export::ExportFormat, path: &Path) -> Result<()> {
+        let document = self.guarded(id, |book| {
+            let source =
+                export::Source { title: &book.title, authors: &book.authors, language: &book.language, toc: &book.toc };
+            match &book.content {
+                Content::Reflowable(resources) => {
+                    let spine: Vec<crate::SpineItem> =
+                        book.spine.iter().map(|path| crate::SpineItem { path: path.clone(), size: 0 }).collect();
+                    export::read_reflowable(&source, resources.as_ref(), &spine)
+                }
+                Content::Paged(pages) => {
+                    export::read_paged(&source, book.page_count, export::pages_lines(pages.as_ref()))
+                }
+            }
+        })?;
+        export::write(&document, format, path)
     }
 
     pub fn save_position(&self, id: u64, position: Position) -> Result<()> {
@@ -353,6 +391,11 @@ mod tests {
                 path: dir.path().join("faulty"),
                 content: Content::Paged(Arc::new(Faulty)),
                 spine: Vec::new(),
+                title: String::new(),
+                authors: String::new(),
+                language: String::new(),
+                toc: Vec::new(),
+                page_count: 1,
             }),
         );
 

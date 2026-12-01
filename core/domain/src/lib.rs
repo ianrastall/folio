@@ -11,6 +11,7 @@
 pub mod book;
 pub mod drm;
 pub mod epub;
+pub mod export;
 pub mod fixtures;
 pub mod formats;
 pub mod library;

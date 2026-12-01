@@ -44,6 +44,18 @@ try
     int sectionHits = Enumerable.Range(0, epub.Spine.Count)
         .Sum(i => core.SearchText(epub.BookId, (uint)i, "a section", matchCase: false, wholeWord: false).Count);
     Check(sectionHits == 1, "reflowable search finds a match in the book's documents");
+    string exported = Path.Combine(books, "exported.md");
+    core.ExportBook(epub.BookId, ExportFormat.Markdown, exported);
+    Check(File.ReadAllText(exported).Contains("title: \"A Sample Book\""), "a book exports to Markdown");
+    try
+    {
+        core.ExportBook(epub.BookId, ExportFormat.Unspecified, exported);
+        Check(false, "an export without a format is refused");
+    }
+    catch (FolioBookException e)
+    {
+        Check(e.Kind == ErrorKind.InvalidArgument, "an export without a format is InvalidArgument");
+    }
     core.SavePosition(epub.BookId, new Position { Index = 1, Fraction = 0.5, Progress = 0.6 });
     core.CloseBook(epub.BookId);
 

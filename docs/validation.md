@@ -1,5 +1,13 @@
 # Validation
 
+## 0.14.0 (1 December 2026): export
+
+- Rust tests: 12 for export (new): the Word fixture to Markdown keeps front matter, headings, bold and italic, bullet and numbered lists, a table, the picture (written to `out_files/`) and the link, and Folio reopens the Markdown with its headings; to Word, every part is well-formed XML, the picture is embedded, and Folio's own Word reader opens it with its title, headings, emphasis and picture; to text, CRLF lines, underlined headings and link addresses; an EPUB in reading order; a book without text is refused and no file is left; forgiving HTML (misnested emphasis, unclosed paragraphs and items, `ol start`, nested lists, `pre`, tables with header cells, script skipped, blockquote); paragraphs and mended hyphens from page lines, a paragraph carried over a page, running page numbers dropped, headings from Contents and from larger type.
+- Binding check: 22 (new: an EPUB exports to Markdown; an export without a format is InvalidArgument).
+- Real files with `folio export`: a 31-page DOCX and its ODT (headings, tables) in 1–4 ms each; a 20-page PDF without an outline in 35–50 ms, its title, numbered sections and subsections found as 13 headings from type size, page numbers dropped. A 179-page DjVu without a text layer and a CBZ comic were refused as having no text.
+- Microsoft Word opened every exported .docx without a repair prompt: the Word fixture (1 table, 1 picture, 1 hyperlink, 3 list paragraphs, 4 headings), the EPUB fixture, the DOCX above (2 tables) and the PDF (13 headings).
+- Debug build: File > Export… opened the save dialog with the book's title and folder and Markdown first; saving wrote the file and showed "Exported" with Show in folder.
+
 ## 0.13.1 (1 December 2026): stability
 
 - Fuzzing with the release `folio` CLI: seed books in every format (the generated fixtures, Pillow-made PNG, JPEG, GIF, WebP, BMP, LZW/G4/palette TIFF, a CBZ with ComicInfo.xml, FB2, text, HTML, Markdown, a Windows CHM and a real ODT), each truncated at 5, 30, 60 and 95 % and corrupted 57 times (1 to 64 bytes set to 0, 255, random or a flipped bit; for ZIP packages also one member truncated or corrupted and the archive rebuilt). About 2,100 files, each run through `info`, `contents`, `search`, and `render` of pages 1 and 3 with a 30 s limit: no panics, crashes or hangs.

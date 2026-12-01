@@ -155,6 +155,19 @@ pub fn dispatch(core: &Core, req: messages::Request) -> messages::Response {
             }
         }
         Some(C::SavePageLayout(l)) => done(core.save_page_layout(l.book_id, l.two_pages, l.right_to_left)),
+        Some(C::ExportBook(e)) => {
+            use folio_core::export::ExportFormat as F;
+            let format = match messages::ExportFormat::try_from(e.format) {
+                Ok(messages::ExportFormat::Markdown) => F::Markdown,
+                Ok(messages::ExportFormat::Text) => F::Text,
+                Ok(messages::ExportFormat::Word) => F::Word,
+                _ => return error_response(id, messages::ErrorKind::InvalidArgument, "No export format was given."),
+            };
+            if e.path.is_empty() {
+                return error_response(id, messages::ErrorKind::InvalidArgument, "No file was given.");
+            }
+            done(core.export_book(e.book_id, format, Path::new(&e.path)))
+        }
         Some(C::SearchText(q)) => {
             let options = SearchOptions { match_case: q.match_case, whole_word: q.whole_word };
             match core.search_text(q.book_id, q.index, &q.query, options) {

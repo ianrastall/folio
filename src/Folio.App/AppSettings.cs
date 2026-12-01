@@ -36,6 +36,9 @@ public sealed class AppSettings : Jupiter.UI.IAccentPreferences, Jupiter.UI.IThe
 
     public bool ReopenLastBook { get; set; } = true;
 
+    /// <summary>The file type last exported to ("md", "txt" or "docx"), offered first next time.</summary>
+    public string ExportType { get; set; } = "md";
+
     /// <summary>Before 0.11: the one book open when Folio last closed. Read once into OpenBooks.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LastBook { get; set; }

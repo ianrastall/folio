@@ -535,6 +535,115 @@ public sealed partial class MainWindow : Window
 
     private void OnCloseBook(object sender, RoutedEventArgs e) => CloseBook();
 
+    // ------------------------------------------------------------------
+    // Export
+
+    private static readonly (string Extension, string Name, ExportFormat Format)[] ExportTypes =
+    [
+        ("md", "Markdown", ExportFormat.Markdown),
+        ("txt", "Plain text", ExportFormat.Text),
+        ("docx", "Word document", ExportFormat.Word),
+    ];
+
+    private async void OnExport(object sender, RoutedEventArgs e) => await ExportAsync();
+
+    /// <summary>Asks where to save the selected book's text, and in which format, then writes it.</summary>
+    private async Task ExportAsync()
+    {
+        if (_core is null || _tab is not { Book: { } book, Exporting: false } tab)
+        {
+            return;
+        }
+        var picker = new FileSavePicker(AppWindow.Id)
+        {
+            SuggestedFileName = SafeFileName(book.Title.Length > 0 ? book.Title : Path.GetFileNameWithoutExtension(book.Path)),
+        };
+        // The type used last comes first, so it is the one offered.
+        foreach (var type in ExportTypes.OrderBy(t => t.Extension == _settings.ExportType ? 0 : 1))
+        {
+            picker.FileTypeChoices.Add(type.Name, [$".{type.Extension}"]);
+        }
+        if (Path.GetDirectoryName(book.Path) is { } folder)
+        {
+            picker.SuggestedFolder = folder;
+        }
+        string? path;
+        try
+        {
+            path = (await picker.PickSaveFileAsync())?.Path;
+        }
+        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException)
+        {
+            AppLog.Write($"The save dialog could not be shown: {ex.Message}");
+            return;
+        }
+        if (_closed || string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+        string extension = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        var chosen = ExportTypes.FirstOrDefault(t => t.Extension == extension);
+        if (chosen.Name is null)
+        {
+            chosen = ExportTypes.First(t => t.Extension == _settings.ExportType);
+            path += $".{chosen.Extension}";
+        }
+        _settings.ExportType = chosen.Extension;
+        _settings.Save();
+        tab.Exporting = true;
+        ShowBook();
+        ShowNotice(InfoBarSeverity.Informational, "Exporting", $"Writing {Path.GetFileName(path)}…");
+        try
+        {
+            await Task.Run(() => _core.ExportBook(book.BookId, chosen.Format, path));
+            if (_closed)
+            {
+                return;
+            }
+            var show = new Button { Content = "Show in folder" };
+            string written = path;
+            show.Click += (_, _) => ShowInFolder(written);
+            ShowNotice(InfoBarSeverity.Success, "Exported", $"{book.Title} was saved as {Path.GetFileName(path)}.", show);
+        }
+        catch (FolioCoreException ex)
+        {
+            AppLog.Write($"{book.Path} could not be exported to {path}: {ex.Message}");
+            if (!_closed)
+            {
+                ShowNotice(InfoBarSeverity.Warning, "Not exported", ex.Message);
+            }
+        }
+        finally
+        {
+            tab.Exporting = false;
+            if (!_closed)
+            {
+                ShowBook();
+            }
+        }
+    }
+
+    /// <summary>A book title as a file name: characters Windows does not allow become spaces.</summary>
+    private static string SafeFileName(string title)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        string name = new string(title.Select(c => invalid.Contains(c) ? ' ' : c).ToArray()).Trim().TrimEnd('.');
+        name = System.Text.RegularExpressions.Regex.Replace(name, @"\s{2,}", " ");
+        return name.Length == 0 ? "Book" : name.Length > 120 ? name[..120].TrimEnd() : name;
+    }
+
+    private static void ShowInFolder(string path)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = false });
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            AppLog.Write($"Explorer could not be opened at {path}: {e.Message}");
+        }
+    }
+
     private void CloseBook()
     {
         if (_tab is { } tab)
@@ -744,6 +853,7 @@ public sealed partial class MainWindow : Window
         OpeningRing.IsActive = opening;
         OpeningRing.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
         CloseBookItem.IsEnabled = CloseAllBooksItem.IsEnabled = _tab is not null;
+        ExportItem.IsEnabled = open && _tab?.Exporting != true;
         CloseOtherBooksItem.IsEnabled = NextTabItem.IsEnabled = PreviousTabItem.IsEnabled = tabs > 1;
         foreach (var item in new[] { NextPageItem, PreviousPageItem, StartItem, EndItem })
         {
@@ -1005,6 +1115,7 @@ public sealed partial class MainWindow : Window
                 case (VirtualKey)188: OpenSettings(); return true;               // Ctrl+,
                 case VirtualKey.B: ToggleContents(); return true;
                 case VirtualKey.G: _ = GoToPageAsync(); return true;
+                case VirtualKey.E: _ = ExportAsync(); return true;
                 case VirtualKey.Add or (VirtualKey)187: CurrentView?.Zoom(1); ShowZoom(); return true;       // Ctrl and +
                 case VirtualKey.Subtract or (VirtualKey)189: CurrentView?.Zoom(-1); ShowZoom(); return true; // Ctrl and -
                 case VirtualKey.Number0 or VirtualKey.NumberPad0: CurrentView?.ResetZoom(); ShowZoom(); return true;
@@ -1617,6 +1728,7 @@ public sealed partial class MainWindow : Window
             ("F3 / Shift+F3", "Next or previous match"),
             ("Ctrl+C", "Copy the selected text; drag across a page to select, double-click for a word"),
             ("Ctrl+O", "Open books, each in its own tab"),
+            ("Ctrl+E", "Export the book's text as Markdown, plain text or Word"),
             ("Ctrl+W", "Close the book in the current tab; a middle click on a tab also closes it"),
             ("Ctrl+Tab / Ctrl+Shift+Tab", "Next or previous tab (also Ctrl+Page Down / Ctrl+Page Up)"),
             ("F11", "Full screen; Escape leaves it"),

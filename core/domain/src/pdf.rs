@@ -14,7 +14,7 @@ use std::path::Path;
 
 use libloading::os::windows::{Library, Symbol};
 
-use crate::book::{PageHit, PagePoint, SearchOptions, Selection, TextRect};
+use crate::book::{PageHit, PagePoint, SearchOptions, Selection, TextLine, TextRect};
 use crate::text::{collapse_whitespace, utf16le};
 use crate::{Error, ErrorKind, Result, TocEntry};
 
@@ -142,6 +142,7 @@ api! {
     FPDFText_ClosePage: fn(TextPage);
     FPDFText_CountChars: fn(TextPage) -> c_int;
     FPDFText_GetUnicode: fn(TextPage, c_int) -> u32;
+    FPDFText_GetFontSize: fn(TextPage, c_int) -> f64;
     FPDFText_GetText: fn(TextPage, c_int, c_int, *mut u16) -> c_int;
     FPDFText_CountRects: fn(TextPage, c_int, c_int) -> c_int;
     FPDFText_GetRect: fn(TextPage, c_int, *mut f64, *mut f64, *mut f64, *mut f64) -> c_int;
@@ -536,6 +537,57 @@ impl PdfEngine {
     }
 
     /// The matches for `query` on one page, at most [`MAX_PAGE_HITS`].
+    /// A page's text in reading order, as PDFium gives it, with `\n` line ends.
+    pub fn page_text(&mut self, id: u64, page: u32) -> Result<String> {
+        let layer = self.text_layer(id, page)?;
+        let count = layer.char_count();
+        if count == 0 {
+            return Ok(String::new());
+        }
+        // PDFium ends lines with \r\n and marks soft hyphens it inserted with \u{2}.
+        Ok(layer.text(0, count).replace("\r\n", "\n").replace('\r', "\n").replace('\u{2}', "-"))
+    }
+
+    /// A page's text as lines, each with the size of most of its type.
+    pub fn page_lines(&mut self, id: u64, page: u32) -> Result<Vec<TextLine>> {
+        let layer = self.text_layer(id, page)?;
+        let count = layer.char_count();
+        let mut lines = Vec::new();
+        let mut text = String::new();
+        let mut sizes: Vec<f32> = Vec::new();
+        let mut finish = |text: &mut String, sizes: &mut Vec<f32>| {
+            sizes.sort_by(f32::total_cmp);
+            let size = sizes.get(sizes.len() / 2).copied().unwrap_or(0.0);
+            lines.push(TextLine { text: std::mem::take(text), size });
+            sizes.clear();
+        };
+        for i in 0..count {
+            // SAFETY: i is within the page's character count.
+            let code = unsafe { (self.api.FPDFText_GetUnicode)(layer.text, i) };
+            match code {
+                0x0D => continue,
+                0x0A => {
+                    finish(&mut text, &mut sizes);
+                    continue;
+                }
+                // PDFium marks a hyphen it found at a line's end with 2.
+                0x02 => text.push('-'),
+                _ => {
+                    let Some(c) = char::from_u32(code) else { continue };
+                    text.push(c);
+                    if !c.is_whitespace() {
+                        // SAFETY: as above.
+                        sizes.push(unsafe { (self.api.FPDFText_GetFontSize)(layer.text, i) } as f32);
+                    }
+                }
+            }
+        }
+        if !text.is_empty() {
+            finish(&mut text, &mut sizes);
+        }
+        Ok(lines)
+    }
+
     pub fn search(&mut self, id: u64, page: u32, query: &str, options: SearchOptions) -> Result<Vec<PageHit>> {
         let query = query.trim();
         if query.is_empty() {

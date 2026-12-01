@@ -173,6 +173,10 @@ impl Pages for DjvuBook {
         self.has_text
     }
 
+    fn text(&self, page: u32) -> Result<String> {
+        Ok(self.layout(page)?.text())
+    }
+
     fn search(&self, page: u32, query: &str, options: SearchOptions) -> Result<Vec<PageHit>> {
         let layout = self.layout(page)?;
         Ok(layout.search(query, options))

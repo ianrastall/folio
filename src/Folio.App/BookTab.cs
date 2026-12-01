@@ -23,6 +23,9 @@ internal sealed class BookTab(string path, TabViewItem item)
     /// <summary>Set when the tab is closed; an open that finishes later closes its book again.</summary>
     public bool Closed { get; set; }
 
+    /// <summary>An export of this tab's book is being written.</summary>
+    public bool Exporting { get; set; }
+
     // Search, kept with the book so each tab has its own matches.
 
     public List<PageView.Hit> Hits { get; } = [];

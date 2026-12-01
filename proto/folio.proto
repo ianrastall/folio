@@ -35,7 +35,26 @@ message Request {
     SelectText select_text = 10;
     SearchText search_text = 11;
     SavePageLayout save_page_layout = 12;
+    ExportBook export_book = 13;
   }
+}
+
+// Writes a book's text to a file: reflowable books document by document,
+// paged books page by page from their text layer. A Markdown file's
+// pictures go in a folder beside it named after it with "_files". A book
+// with no text is refused as UNSUPPORTED. Replies with Done.
+message ExportBook {
+  uint64 book_id = 1;
+  ExportFormat format = 2;
+  // The file to write, by absolute path. An existing file is replaced.
+  string path = 3;
+}
+
+enum ExportFormat {
+  EXPORT_FORMAT_UNSPECIFIED = 0;
+  EXPORT_FORMAT_MARKDOWN = 1;
+  EXPORT_FORMAT_TEXT = 2;
+  EXPORT_FORMAT_WORD = 3;
 }
 
 // Paged books: remembers whether the reader shows two pages side by side,

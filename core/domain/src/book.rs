@@ -46,6 +46,13 @@ pub struct SearchOptions {
     pub whole_word: bool,
 }
 
+/// A line of a page's text and the size of its type in points (0 when not known).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextLine {
+    pub text: String,
+    pub size: f32,
+}
+
 /// One match on a page: where it is, and the text around it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PageHit {
@@ -69,6 +76,18 @@ pub trait Pages: Send + Sync {
     /// Whether the pages have text to search and select.
     fn searchable(&self) -> bool {
         false
+    }
+
+    /// A page's text in reading order, lines separated by line breaks.
+    /// Formats without a text layer have none.
+    fn text(&self, _page: u32) -> Result<String> {
+        Ok(String::new())
+    }
+
+    /// A page's text as lines with their type size in points (0 when not
+    /// known), for exporting. By default the lines of [`Pages::text`].
+    fn lines(&self, page: u32) -> Result<Vec<TextLine>> {
+        Ok(self.text(page)?.lines().map(|text| TextLine { text: text.to_owned(), size: 0.0 }).collect())
     }
 
     /// The matches for `query` on one page. Formats without a text layer find nothing.

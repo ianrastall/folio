@@ -110,6 +110,10 @@ public sealed class FolioCore : IDisposable
         }).Selection;
 
     /// <summary>The formats this core opens, with their extensions and layout.</summary>
+    /// <summary>Writes the book's text to a file; see ExportBook in folio.proto.</summary>
+    public void ExportBook(ulong bookId, ExportFormat format, string path) =>
+        Call(new Request { ExportBook = new ExportBook { BookId = bookId, Format = format, Path = path } });
+
     public IReadOnlyList<FormatInfo> ListFormats() => Call(new Request { ListFormats = new ListFormats() }).Formats.Formats;
 
     public unsafe RenderedPage RenderPage(ulong bookId, uint page, uint width, uint height)
