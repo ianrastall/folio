@@ -30,7 +30,18 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
-        UnhandledException += (_, e) => AppLog.Write($"Unhandled exception: {e.Exception}");
+        // Positions are saved as the reader moves, so carrying on after an
+        // unexpected error in an event handler loses nothing; ending would.
+        UnhandledException += (_, e) =>
+        {
+            AppLog.Write($"Unhandled exception: {e.Exception}");
+            e.Handled = true;
+        };
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            AppLog.Write($"Unobserved task exception: {e.Exception}");
+            e.SetObserved();
+        };
     }
 
     public static new App Current => (App)Application.Current;

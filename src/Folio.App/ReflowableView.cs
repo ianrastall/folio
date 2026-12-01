@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Jupiter.Folio.Interop;
@@ -104,8 +105,16 @@ public sealed partial class ReflowableView : UserControl, IReaderView
     // ------------------------------------------------------------------
     // Setup
 
-    private static Task<CoreWebView2Environment> Environment() => s_environment ??=
-        CoreWebView2Environment.CreateWithOptionsAsync(null, Path.Combine(App.DataDirectory, "WebView2"), new CoreWebView2EnvironmentOptions()).AsTask();
+    /// <summary>One browser environment for every book; a failed start is tried again by the next book.</summary>
+    private static Task<CoreWebView2Environment> Environment()
+    {
+        if (s_environment is { IsFaulted: true } or { IsCanceled: true })
+        {
+            s_environment = null;
+        }
+        return s_environment ??=
+            CoreWebView2Environment.CreateWithOptionsAsync(null, Path.Combine(App.DataDirectory, "WebView2"), new CoreWebView2EnvironmentOptions()).AsTask();
+    }
 
     private async Task InitializeAsync()
     {
@@ -251,18 +260,41 @@ public sealed partial class ReflowableView : UserControl, IReaderView
                 e.Response = _closed ? null : Respond(resource.Data.ToByteArray(), type,
                     "Content-Security-Policy: default-src 'self' data:; script-src 'none'; object-src 'none'; style-src 'self' 'unsafe-inline' data:");
             }
-            catch (FolioCoreException ex)
+            catch (Exception ex)
             {
+                // Not only the core's errors: once the view has closed, answering can fail too,
+                // and this handler is async void, so nothing may escape it.
                 AppLog.Write($"{uri.AbsolutePath} could not be read from {_book.Path}: {ex.Message}");
-                e.Response = environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+                NotFound(e, environment);
             }
             finally
             {
-                deferral.Complete();
+                try
+                {
+                    deferral.Complete();
+                }
+                catch (Exception ex) when (ex is COMException or ObjectDisposedException)
+                {
+                }
             }
             return;
         }
         e.Response = environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+    }
+
+    private void NotFound(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment)
+    {
+        if (_closed)
+        {
+            return;
+        }
+        try
+        {
+            e.Response = environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+        }
+        catch (Exception ex) when (ex is COMException or ObjectDisposedException)
+        {
+        }
     }
 
     private CoreWebView2WebResourceResponse Respond(byte[] bytes, string mediaType, string policy)
@@ -351,7 +383,14 @@ public sealed partial class ReflowableView : UserControl, IReaderView
     {
         if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "mailto")
         {
-            await Launcher.LaunchUriAsync(uri);
+            try
+            {
+                await Launcher.LaunchUriAsync(uri);
+            }
+            catch (Exception e) when (e is COMException or UnauthorizedAccessException)
+            {
+                AppLog.Write($"A link could not be opened: {e.Message}");
+            }
         }
     }
 

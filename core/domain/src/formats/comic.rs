@@ -12,7 +12,7 @@ use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use image::{DynamicImage, ImageReader};
+use image::ImageReader;
 use zip::ZipArchive;
 
 use crate::book::{Content, Loaded, Pages};
@@ -33,6 +33,9 @@ const MAX_IN_MEMORY: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_PAGE: u64 = 256 * 1024 * 1024;
 /// Bytes read from the start of a page to learn its size without decoding it.
 const HEADER_BYTES: u64 = 256 * 1024;
+/// Decoded pages kept for redrawing, so zooming does not decode the pages
+/// around the one being read again. The page drawn last is always kept.
+const DECODED_BUDGET: usize = 192 * 1024 * 1024;
 /// A page's pixels are shown at 96 per inch at 100%: points = pixels × 0.75.
 const POINTS_PER_PIXEL: f32 = 0.75;
 
@@ -129,11 +132,19 @@ enum Store {
     File(PathBuf),
 }
 
+/// A decoded page, as RGBA ready to scale.
+struct Decoded {
+    rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+    opaque: bool,
+}
+
 struct Comic {
     names: Vec<String>,
     store: Store,
-    /// The last page decoded, kept for redrawing it at another size.
-    decoded: Mutex<Option<(u32, Arc<DynamicImage>)>>,
+    /// Recently decoded pages, least recently drawn first, within [`DECODED_BUDGET`].
+    decoded: Mutex<Vec<(u32, Arc<Decoded>)>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -196,11 +207,15 @@ impl Comic {
             .or_else(|| self.page_bytes(page, None).ok().and_then(header))
     }
 
-    fn decode(&self, page: u32) -> Result<Arc<DynamicImage>> {
-        if let Some((cached, image)) = lock(&self.decoded).as_ref()
-            && *cached == page
+    fn decode(&self, page: u32) -> Result<Arc<Decoded>> {
         {
-            return Ok(Arc::clone(image));
+            let mut decoded = lock(&self.decoded);
+            if let Some(at) = decoded.iter().position(|(cached, _)| *cached == page) {
+                let entry = decoded.remove(at);
+                let image = Arc::clone(&entry.1);
+                decoded.push(entry);
+                return Ok(image);
+            }
         }
         let bytes = self.page_bytes(page as usize, None)?;
         let image = ImageReader::new(Cursor::new(bytes))
@@ -208,8 +223,15 @@ impl Comic {
             .map_err(|e| damaged(format!("Page {} could not be read: {e}", page + 1)))?
             .decode()
             .map_err(|e| damaged(format!("Page {} is not an image Folio can show: {e}", page + 1)))?;
-        let image = Arc::new(image);
-        *lock(&self.decoded) = Some((page, Arc::clone(&image)));
+        let opaque = !image.color().has_alpha();
+        let (width, height) = (image.width(), image.height());
+        let image = Arc::new(Decoded { rgba: image.into_rgba8().into_raw(), width, height, opaque });
+        let mut decoded = lock(&self.decoded);
+        decoded.push((page, Arc::clone(&image)));
+        let mut total: usize = decoded.iter().map(|(_, d)| d.rgba.len()).sum();
+        while total > DECODED_BUDGET && decoded.len() > 1 {
+            total -= decoded.remove(0).1.rgba.len();
+        }
         Ok(image)
     }
 }
@@ -221,8 +243,7 @@ impl Pages for Comic {
         }
         check_size(width, height)?;
         let image = self.decode(page)?;
-        let opaque = !image.color().has_alpha();
-        on_paper(image.to_rgba8().into_raw(), (image.width(), image.height()), opaque, (width, height))
+        on_paper(&image.rgba, (image.width, image.height), image.opaque, (width, height))
     }
 }
 
@@ -236,7 +257,7 @@ pub fn check_size(width: u32, height: u32) -> Result<()> {
 
 /// RGBA pixels scaled to `width` × `height` and laid on white paper, as the
 /// BGRA a paged view draws, so transparent parts show as paper.
-pub fn on_paper(rgba: Vec<u8>, source: (u32, u32), opaque: bool, (width, height): (u32, u32)) -> Result<Vec<u8>> {
+pub fn on_paper(rgba: &[u8], source: (u32, u32), opaque: bool, (width, height): (u32, u32)) -> Result<Vec<u8>> {
     let filter = if width < source.0 { FilterType::Bilinear } else { FilterType::CatmullRom };
     let scaled = resize_rgba(rgba, source, (width, height), filter, opaque)?;
     let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
@@ -321,7 +342,7 @@ pub fn load(path: &Path, kind: Kind) -> Result<Loaded> {
     if names.is_empty() {
         return Err(damaged("The archive has no page images."));
     }
-    let comic = Comic { names, store, decoded: Mutex::new(None) };
+    let comic = Comic { names, store, decoded: Mutex::new(Vec::new()) };
     let pages = (0..comic.names.len())
         .map(|i| {
             comic
@@ -354,7 +375,7 @@ pub fn load_image(path: &Path) -> Result<Loaded> {
         return Err(Error::new(ErrorKind::Unsupported, "The image is too large to show (over 256 MB)."));
     }
     let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let comic = Comic { names: vec![name], store: Store::File(path.to_owned()), decoded: Mutex::new(None) };
+    let comic = Comic { names: vec![name], store: Store::File(path.to_owned()), decoded: Mutex::new(Vec::new()) };
     let (width, height) =
         comic.dimensions(0).ok_or_else(|| damaged("The image is damaged or not in a format Folio reads."))?;
     Ok(Loaded {
@@ -448,7 +469,7 @@ mod tests {
     fn png(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
         let image = image::RgbaImage::from_pixel(width, height, image::Rgba(rgba));
         let mut bytes = Vec::new();
-        DynamicImage::ImageRgba8(image).write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
+        image::DynamicImage::ImageRgba8(image).write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
         bytes
     }
 

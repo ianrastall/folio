@@ -64,7 +64,9 @@ public static partial class Program
         try
         {
             using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
-            pipe.Connect(3000);
+            // A first launch with several books from Explorer starts one process per
+            // book; the first may still be starting its window, so wait for it.
+            pipe.Connect(15_000);
             using var writer = new StreamWriter(pipe);
             writer.Write(path);
         }
@@ -90,8 +92,11 @@ public static partial class Program
                     using var reader = new StreamReader(pipe);
                     text = reader.ReadToEnd();
                 }
-                catch (IOException)
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
+                    // An unhandled exception here would end Folio; wait and listen again.
+                    AppLog.Write($"Books from other launches could not be received: {e.Message}");
+                    Thread.Sleep(1000);
                     continue;
                 }
                 string? path = text.Length > 0 && text.Length < 32_768 ? text : null;

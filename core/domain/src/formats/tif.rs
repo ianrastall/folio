@@ -187,7 +187,7 @@ impl Pages for Tiff {
         }
         check_size(width, height)?;
         let image = self.decode(page)?;
-        on_paper(image.pixels.clone(), (image.width, image.height), image.opaque, (width, height))
+        on_paper(&image.pixels, (image.width, image.height), image.opaque, (width, height))
     }
 }
 

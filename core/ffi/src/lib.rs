@@ -19,8 +19,11 @@
 //!   do their work on the calling thread (opening a book, reading a resource,
 //!   rendering a page), so the shell makes them off its UI thread.
 //! - `folio_destroy` must not overlap any other call on the handle.
-//! - After a contained panic the handle is unusable: `folio_call` and
-//!   `folio_render_page` return `FOLIO_UNUSABLE`; `folio_destroy` remains valid.
+//! - A panic while opening or reading one book is contained by the core to
+//!   that book: the call returns `FOLIO_OK` with an `Internal` error, the book
+//!   is closed, and the handle stays usable. Any other panic that reaches this
+//!   layer makes the handle unusable: `folio_call` and `folio_render_page`
+//!   return `FOLIO_UNUSABLE`; `folio_destroy` remains valid.
 //! - Memory is freed only by the side that allocated it.
 
 pub mod convert;
@@ -221,6 +224,7 @@ pub unsafe extern "C" fn folio_create(
     }
     // SAFETY: forwarded caller guarantee.
     let Some(bytes) = (unsafe { input(config_ptr, config_len) }) else { return FOLIO_INVALID_ARGUMENT };
+    folio_core::panics::install_hook();
     let outcome = catch_unwind(|| {
         let config = messages::CoreConfig::decode(bytes).map_err(|_| None)?;
         create(&config).map_err(Some)

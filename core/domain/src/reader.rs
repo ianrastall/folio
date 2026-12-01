@@ -2,8 +2,15 @@
 //! command layer. Every method may be called from any thread. The library,
 //! the PDF engine and each book have their own locks, so reading a resource
 //! from one book never waits for a page of another to render.
+//!
+//! A panic while opening or reading one book is contained to that book
+//! (see [`Core::guarded`]): the book is closed, later calls on it say it
+//! stopped, and the library and the other open books carry on. Panics in
+//! library work are not contained here; the C ABI marks the whole core
+//! unusable for those.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -41,6 +48,8 @@ pub struct Core {
     engines: Engines,
     library: Mutex<Library>,
     books: Mutex<HashMap<u64, Arc<OpenBook>>>,
+    /// Books closed by a contained panic, so later calls on them say why.
+    stopped: Mutex<HashSet<u64>>,
 }
 
 impl Core {
@@ -49,6 +58,7 @@ impl Core {
             engines: Engines::new(pdfium_path),
             library: Mutex::new(Library::open(data_dir)),
             books: Mutex::new(HashMap::new()),
+            stopped: Mutex::new(HashSet::new()),
         }
     }
 
@@ -63,9 +73,22 @@ impl Core {
         if !path.is_file() {
             return Err(Error::new(ErrorKind::NotFound, format!("{} was not found.", path.display())));
         }
-        let format = formats::detect(path)?;
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let loaded = formats::load(format, path, id, &self.engines)?;
+        // Detection and loading touch only the new book, so a panic in them
+        // leaves nothing half-changed: the file is refused and Folio carries on.
+        let (format, loaded) = catch_unwind(AssertUnwindSafe(|| {
+            let format = formats::detect(path)?;
+            Ok((format, formats::load(format, path, id, &self.engines)?))
+        }))
+        .unwrap_or_else(|payload| {
+            Err(Error::new(
+                ErrorKind::Damaged,
+                format!(
+                    "Folio could not read this file because of an internal error ({}).",
+                    crate::panics::describe(&*payload)
+                ),
+            ))
+        })?;
         let mut info = BookInfo {
             id,
             format,
@@ -97,73 +120,99 @@ impl Core {
     }
 
     fn book(&self, id: u64) -> Result<Arc<OpenBook>> {
-        lock(&self.books).get(&id).cloned().ok_or_else(not_open)
+        if let Some(book) = lock(&self.books).get(&id) {
+            return Ok(Arc::clone(book));
+        }
+        Err(if lock(&self.stopped).contains(&id) { stopped() } else { not_open() })
+    }
+
+    /// Runs `work` on one open book. A panic inside it closes that book only:
+    /// its state may be half-changed, so it is dropped, and later calls on it
+    /// return the same error. Other books and the library are untouched.
+    fn guarded<T>(&self, id: u64, work: impl FnOnce(&OpenBook) -> Result<T>) -> Result<T> {
+        let book = self.book(id)?;
+        match catch_unwind(AssertUnwindSafe(|| work(&book))) {
+            Ok(result) => result,
+            Err(payload) => {
+                lock(&self.stopped).insert(id);
+                lock(&self.books).remove(&id);
+                Err(Error::new(
+                    ErrorKind::Internal,
+                    format!("{} ({})", stopped().message, crate::panics::describe(&*payload)),
+                ))
+            }
+        }
     }
 
     /// Closes a book. Work already running on it (a page being drawn) finishes first.
     pub fn close_book(&self, id: u64) -> Result<()> {
+        if lock(&self.stopped).remove(&id) {
+            return Ok(());
+        }
         lock(&self.books).remove(&id).map(drop).ok_or_else(not_open)
     }
 
     /// Reflowable books: a file from the book, with its media type.
     pub fn read_resource(&self, id: u64, path: &str) -> Result<(String, Vec<u8>)> {
-        match &self.book(id)?.content {
+        self.guarded(id, |book| match &book.content {
             Content::Reflowable(resources) => resources.read(path),
             Content::Paged(_) => Err(Error::new(ErrorKind::InvalidArgument, "Paged books have no resources.")),
-        }
+        })
     }
 
     /// Paged books: a page drawn at `width` × `height` pixels.
     pub fn render_page(&self, id: u64, page: u32, width: u32, height: u32) -> Result<Bitmap> {
-        let book = self.book(id)?;
-        let Content::Paged(pages) = &book.content else {
-            return Err(Error::new(ErrorKind::InvalidArgument, "Reflowable books have no fixed pages."));
-        };
-        let pixels = pages.render(page, width, height)?;
-        Ok(Bitmap { width, height, stride: width * 4, pixels })
+        self.guarded(id, |book| {
+            let Content::Paged(pages) = &book.content else {
+                return Err(Error::new(ErrorKind::InvalidArgument, "Reflowable books have no fixed pages."));
+            };
+            let pixels = pages.render(page, width, height)?;
+            Ok(Bitmap { width, height, stride: width * 4, pixels })
+        })
     }
 
-    fn pages(&self, id: u64) -> Result<Arc<dyn crate::book::Pages>> {
-        match &self.book(id)?.content {
-            Content::Paged(pages) => Ok(Arc::clone(pages)),
+    /// Runs `work` on a paged book's pages, guarded like [`Core::guarded`].
+    fn with_pages<T>(&self, id: u64, work: impl FnOnce(&dyn crate::book::Pages) -> Result<T>) -> Result<T> {
+        self.guarded(id, |book| match &book.content {
+            Content::Paged(pages) => work(pages.as_ref()),
             Content::Reflowable(_) => {
                 Err(Error::new(ErrorKind::InvalidArgument, "Reflowable books have no fixed pages."))
             }
-        }
+        })
     }
 
     /// Paged books: the matches for `query` on one page. The shell searches a
     /// book page by page, so the engine is free to draw pages in between and a
     /// search can stop at any page.
     pub fn search_page(&self, id: u64, page: u32, query: &str, options: SearchOptions) -> Result<Vec<PageHit>> {
-        self.pages(id)?.search(page, query, options)
+        self.with_pages(id, |pages| pages.search(page, query, options))
     }
 
     /// Reflowable books: the matches for `query` in one document of the
     /// reading order, numbered as the reader page finds them again
     /// (see [`crate::textsearch`]).
     pub fn search_text(&self, id: u64, index: u32, query: &str, options: SearchOptions) -> Result<Vec<TextHit>> {
-        let book = self.book(id)?;
-        let Content::Reflowable(resources) = &book.content else {
-            return Err(Error::new(ErrorKind::InvalidArgument, "Paged books are searched page by page."));
-        };
-        let path = book
-            .spine
-            .get(index as usize)
-            .ok_or_else(|| Error::new(ErrorKind::InvalidArgument, format!("The book has no section {}.", index + 1)))?;
-        let (media_type, bytes) = resources.read(path)?;
-        // As a browser reads it: the charset the media type gives, then the document's own.
-        let declared = media_type
-            .split(';')
-            .find_map(|p| p.trim().strip_prefix("charset=").map(|c| c.trim_matches('"').to_owned()))
-            .or_else(|| formats::declared_encoding(&bytes));
-        let markup = formats::decode_markup(&bytes, declared.as_deref());
-        Ok(textsearch::search(&markup, query, options))
+        self.guarded(id, |book| {
+            let Content::Reflowable(resources) = &book.content else {
+                return Err(Error::new(ErrorKind::InvalidArgument, "Paged books are searched page by page."));
+            };
+            let path = book.spine.get(index as usize).ok_or_else(|| {
+                Error::new(ErrorKind::InvalidArgument, format!("The book has no section {}.", index + 1))
+            })?;
+            let (media_type, bytes) = resources.read(path)?;
+            // As a browser reads it: the charset the media type gives, then the document's own.
+            let declared = media_type
+                .split(';')
+                .find_map(|p| p.trim().strip_prefix("charset=").map(|c| c.trim_matches('"').to_owned()))
+                .or_else(|| formats::declared_encoding(&bytes));
+            let markup = formats::decode_markup(&bytes, declared.as_deref());
+            Ok(textsearch::search(&markup, query, options))
+        })
     }
 
     /// Paged books: the text between two points on a page.
     pub fn select_text(&self, id: u64, page: u32, from: PagePoint, to: PagePoint, by_word: bool) -> Result<Selection> {
-        self.pages(id)?.select(page, from, to, by_word)
+        self.with_pages(id, |pages| pages.select(page, from, to, by_word))
     }
 
     pub fn save_position(&self, id: u64, position: Position) -> Result<()> {
@@ -190,6 +239,13 @@ impl Core {
 
 fn not_open() -> Error {
     Error::new(ErrorKind::InvalidArgument, "That book is not open.")
+}
+
+fn stopped() -> Error {
+    Error::new(
+        ErrorKind::Internal,
+        "This book stopped after an internal error in Folio. Close its tab and open it again; other books are not affected.",
+    )
 }
 
 /// A saved position that no longer fits the book (it was replaced by a
@@ -270,6 +326,52 @@ mod tests {
         let hits = core.search_text(info.id, found[0].0, "section", options).unwrap();
         assert!(hits[0].context.contains("A section"), "{:?}", hits[0]);
         assert!(core.search_text(info.id, info.spine.len() as u32, "x", options).is_err());
+    }
+
+    /// Pages that panic when drawn, as a bug in a format adapter would.
+    struct Faulty;
+
+    impl crate::book::Pages for Faulty {
+        fn render(&self, _page: u32, _width: u32, _height: u32) -> Result<Vec<u8>> {
+            let pages: Vec<u8> = Vec::new();
+            Ok(vec![pages[3]])
+        }
+    }
+
+    #[test]
+    fn a_panic_in_one_book_stops_only_that_book() {
+        crate::panics::install_hook();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("book.epub");
+        fixtures::write_epub(&path, fixtures::EpubStyle::Epub3).unwrap();
+        let core = Core::new(dir.path(), &dir.path().join("absent-pdfium.dll"));
+        let good = core.open_book(&path).unwrap();
+        let faulty = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        lock(&core.books).insert(
+            faulty,
+            Arc::new(OpenBook {
+                path: dir.path().join("faulty"),
+                content: Content::Paged(Arc::new(Faulty)),
+                spine: Vec::new(),
+            }),
+        );
+
+        let error = core.render_page(faulty, 0, 10, 10).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Internal);
+        assert!(
+            error.message.contains("index out of bounds") && error.message.contains("reader.rs"),
+            "{}",
+            error.message
+        );
+        // The book is closed, and says why when asked again.
+        let again = core.render_page(faulty, 0, 10, 10).unwrap_err();
+        assert_eq!(again.kind, ErrorKind::Internal);
+        assert!(again.message.contains("stopped"), "{}", again.message);
+        // The other book and the library carry on.
+        assert!(core.read_resource(good.id, &good.spine[0].path).is_ok());
+        core.save_position(good.id, Position { index: 1, fraction: 0.0, progress: 0.5, zoom: 0.0 }).unwrap();
+        core.close_book(faulty).unwrap();
+        assert_eq!(core.render_page(faulty, 0, 10, 10).unwrap_err().kind, ErrorKind::InvalidArgument);
     }
 
     #[test]

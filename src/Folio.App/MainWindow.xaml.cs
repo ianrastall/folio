@@ -104,11 +104,26 @@ public sealed partial class MainWindow : Window
         // The books open last time come back in their tabs, then a book Folio was started with opens beside them.
         if (_settings.ReopenLastBook)
         {
-            string? active = _settings.ActiveBook;
             var books = _settings.OpenBooks.Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            foreach (string book in books)
+            if (books.Count > 0 && File.Exists(ReopenMarker))
             {
-                _ = OpenBookAsync(book, select: _tab is null || string.Equals(book, active, StringComparison.OrdinalIgnoreCase));
+                // Folio ended while it was last reopening these books, so one of
+                // them may be what stopped it. Ask rather than stop again.
+                TryDelete(ReopenMarker);
+                AppLog.Write("Folio closed unexpectedly while reopening books last time; they were not reopened.");
+                string? active = _settings.ActiveBook;
+                var reopen = new Button { Content = "Reopen books" };
+                reopen.Click += (_, _) =>
+                {
+                    Notice.IsOpen = false;
+                    ReopenBooks(books, active);
+                };
+                ShowNotice(InfoBarSeverity.Warning, "Folio closed unexpectedly",
+                    "The books that were open last time were not reopened, in case one of them caused it.", reopen);
+            }
+            else
+            {
+                ReopenBooks(books, _settings.ActiveBook);
             }
         }
         if (options.OpenPath is { } path)
@@ -117,6 +132,59 @@ public sealed partial class MainWindow : Window
         }
         SaveOpenBooks();
         _ = RefreshRecentAsync();
+    }
+
+    /// <summary>
+    /// Present while Folio reopens last time's books and for a short while
+    /// after, so a book that stops Folio as it reopens is not reopened again
+    /// on every start.
+    /// </summary>
+    private static string ReopenMarker => Path.Combine(App.DataDirectory, "reopening");
+
+    private static readonly TimeSpan ReopenSettleTime = TimeSpan.FromSeconds(20);
+
+    private void ReopenBooks(List<string> books, string? active)
+    {
+        if (books.Count == 0)
+        {
+            return;
+        }
+        try
+        {
+            File.WriteAllLines(ReopenMarker, books);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Write($"The reopen marker could not be written: {e.Message}");
+        }
+        var opens = books.Select(book => OpenBookAsync(book, select: _tab is null || string.Equals(book, active, StringComparison.OrdinalIgnoreCase))).ToList();
+        _ = ClearReopenMarkerAsync(opens);
+    }
+
+    private static async Task ClearReopenMarkerAsync(List<Task> opens)
+    {
+        try
+        {
+            await Task.WhenAll(opens);
+        }
+        catch (Exception e)
+        {
+            AppLog.Write($"Reopening books failed: {e.Message}");
+        }
+        await Task.Delay(ReopenSettleTime);
+        TryDelete(ReopenMarker);
+    }
+
+    private static void TryDelete(string file)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Write($"{file} could not be deleted: {e.Message}");
+        }
     }
 
     /// <summary>A second launch: show the window, and open the book it was given.</summary>
@@ -560,7 +628,17 @@ public sealed partial class MainWindow : Window
             return;
         }
         // The core recognises a book by its content and says so when it cannot open one.
-        var items = await e.DataView.GetStorageItemsAsync();
+        IReadOnlyList<IStorageItem> items;
+        try
+        {
+            items = await e.DataView.GetStorageItemsAsync();
+        }
+        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or IOException)
+        {
+            AppLog.Write($"Dropped files could not be read: {ex.Message}");
+            ShowNotice(InfoBarSeverity.Warning, "Nothing to open", "The dropped items could not be read. Save them to a folder first, then open them.");
+            return;
+        }
         var files = items.OfType<StorageFile>().ToList();
         for (int i = 0; i < files.Count; i++)
         {
@@ -1028,7 +1106,7 @@ public sealed partial class MainWindow : Window
             box.Focus(FocusState.Programmatic);
             box.SelectAll();
         };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary && page >= 0 && ReferenceEquals(CurrentView, pdf))
+        if (await ShowDialogAsync(dialog) == ContentDialogResult.Primary && page >= 0 && ReferenceEquals(CurrentView, pdf))
         {
             pdf.GoToPage(page);
             pdf.FocusReader();
@@ -1535,7 +1613,7 @@ public sealed partial class MainWindow : Window
             ("Ctrl++ / Ctrl+- / Ctrl+0", "Zoom in, zoom out, actual size (EPUB-style books: text size)"),
             ("Ctrl+1 / Ctrl+2", "Fit width, fit page (PDF-style books)"),
             ("Ctrl+B", "Show or hide the Contents pane"),
-            ("Ctrl+F", "Find text (PDF-style books)"),
+            ("Ctrl+F", "Find text in the book"),
             ("F3 / Shift+F3", "Next or previous match"),
             ("Ctrl+C", "Copy the selected text; drag across a page to select, double-click for a word"),
             ("Ctrl+O", "Open books, each in its own tab"),
@@ -1558,7 +1636,7 @@ public sealed partial class MainWindow : Window
             grid.Children.Add(key);
             grid.Children.Add(action);
         }
-        await Dialog("Keyboard shortcuts", new ScrollViewer { Content = grid }).ShowAsync();
+        await ShowDialogAsync(Dialog("Keyboard shortcuts", new ScrollViewer { Content = grid }));
     }
 
     private async void OnAbout(object sender, RoutedEventArgs e)
@@ -1578,7 +1656,35 @@ public sealed partial class MainWindow : Window
                 + "\nPDF pages are drawn by PDFium (BSD license). EPUB books are shown with Microsoft Edge WebView2. "
                 + "Their notices are in the licenses folder.",
         };
-        await Dialog("About Folio", text).ShowAsync();
+        await ShowDialogAsync(Dialog("About Folio", text));
+    }
+
+    private bool _dialogOpen;
+
+    /// <summary>
+    /// Shows a dialog unless one is already open: WinUI allows one at a time
+    /// and throws for a second, which a key pressed in the reader page can ask for.
+    /// </summary>
+    private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)
+    {
+        if (_dialogOpen || _closed)
+        {
+            return ContentDialogResult.None;
+        }
+        _dialogOpen = true;
+        try
+        {
+            return await dialog.ShowAsync();
+        }
+        catch (Exception e) when (e is COMException or InvalidOperationException)
+        {
+            AppLog.Write($"A dialog could not be shown: {e.Message}");
+            return ContentDialogResult.None;
+        }
+        finally
+        {
+            _dialogOpen = false;
+        }
     }
 
     private ContentDialog Dialog(string title, object content)
@@ -1652,6 +1758,7 @@ public sealed partial class MainWindow : Window
         // The open books stay in the settings, so they reopen in their tabs at the same places next time.
         SaveOpenBooks();
         _closed = true;
+        TryDelete(ReopenMarker);
         _saveTimer.Stop();
         SaveLayout();
         _settingsWindow?.Close();

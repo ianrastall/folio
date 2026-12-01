@@ -1,5 +1,13 @@
 # Validation
 
+## 0.13.1 (1 December 2026): stability
+
+- Fuzzing with the release `folio` CLI: seed books in every format (the generated fixtures, Pillow-made PNG, JPEG, GIF, WebP, BMP, LZW/G4/palette TIFF, a CBZ with ComicInfo.xml, FB2, text, HTML, Markdown, a Windows CHM and a real ODT), each truncated at 5, 30, 60 and 95 % and corrupted 57 times (1 to 64 bytes set to 0, 255, random or a flipped bit; for ZIP packages also one member truncated or corrupted and the archive rebuilt). About 2,100 files, each run through `info`, `contents`, `search`, and `render` of pages 1 and 3 with a 30 s limit: no panics, crashes or hangs.
+- Opening, with a warm file cache: two real CBZ comics (30 and 43 pages, 58 and 133 MB) 35–50 ms, a 179-page DjVu 5 ms, a DOCX 10 ms. The first open after the files were written took 400–700 ms, all of it disk reads.
+- Comic redraws: the page cache held one decoded page, so after a zoom the pages around the reader were decoded again (75–85 ms each for 3000 × 4600 JPEG pages). With RGBA pages kept within 192 MB, a redraw takes 12 ms.
+- New core test: a paged book whose drawing panics returns `Internal` with the panic's message and file, is closed, and says it stopped when asked again, while another open book still reads and its position still saves.
+- Debug build with a scratch data folder and a leftover `reopening` file: the two books in `ui.json` were not reopened, the "Folio closed unexpectedly" InfoBar showed, and "Reopen books" opened both in their tabs. The marker was written as they reopened and was gone 20 s later.
+
 ## 0.13.0 (30 November 2026): TIFF
 
 - Rust tests: 81 in the core (new: a three-directory TIFF with a thumbnail gives two pages, 300 dpi grey at 72 × 144 pt and RGB without resolution at 0.75 pt a pixel, drawn the right way up; a palette page drawn through its ColorMap; bilevel, 2-bit palette, CMYK and planar 16-bit RGB conversions; short data refused), 3 at the ABI; clippy clean.

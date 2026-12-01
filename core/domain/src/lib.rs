@@ -14,6 +14,7 @@ pub mod epub;
 pub mod fixtures;
 pub mod formats;
 pub mod library;
+pub mod panics;
 mod paths;
 pub mod pdf;
 mod reader;

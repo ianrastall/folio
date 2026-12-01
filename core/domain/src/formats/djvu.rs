@@ -153,7 +153,7 @@ impl Pages for DjvuBook {
         self.document.enforce_cache_budget(CACHE_BUDGET, &[page as usize]);
         // djvu-rs draws every pixel opaque.
         let mut rgba = crate::scale::resize_rgba(
-            pixmap.data,
+            &pixmap.data,
             (pixmap.width, pixmap.height),
             (width, height),
             crate::scale::FilterType::CatmullRom,

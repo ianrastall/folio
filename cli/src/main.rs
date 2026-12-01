@@ -56,6 +56,7 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    folio_core::panics::install_hook();
     let cli = Cli::parse();
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
