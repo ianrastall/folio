@@ -81,7 +81,7 @@ Unpackaged, self-contained (.NET and Windows App SDK bundled), ReadyToRun, x64 o
 
 - PDF selection stays within one page, and there is no Select all.
 - Reflowable search reads text nodes only, so a phrase split by a tag with no white space beside it (`a<br>b`, `</p><p>`) runs together as "ab". Named character references beyond HTML 4 are not decoded by the core (a browser decodes them), so a section using them may count differently; the shell logs any such difference.
-- Comics: no two-page spreads or right-to-left (manga) order yet; 7z and RAR comics are read into memory (up to 2 GB).
+- Comics: 7z and RAR comics are read into memory (up to 2 GB).
 - Converted documents drop page layout (columns, headers, footers, floating positions) by design. Word: comments, text effects and charts are not shown; vertical cell merges become shorter rows. RTF: WMF/EMF pictures and old-style lists' numbering are not rebuilt. CHM: pages' scripts do not run, and links to other help files do not open.
 - DjVu search highlights are measured from word boxes, so a match inside a word is approximate. XPS text in visual brushes, and runs drawn sideways, are not read; text in rotated runs gets the box around it.
 - Kindle: joint MOBI/KF8 files and HUFF/CDIC-compressed books are untested on real files. Black-on-transparent images (title pages) are hard to see on the dark theme.

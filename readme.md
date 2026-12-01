@@ -24,6 +24,10 @@ Folio opens PDF, EPUB, Kindle books (MOBI, AZW3, AZW, PRC), DjVu, XPS and OpenXP
 
 Follows Jupiter style standard 1.1.
 
+## Not yet supported
+
+Password-protected PDFs, fixed-layout EPUB (shown reflowed), vertical writing, bookmarks and highlights, selecting text across PDF pages, and reopening a closed tab. Converted documents (Word, OpenDocument, RTF) keep their text and structure, not their page layout.
+
 ## Install
 
 Run `dist\Folio-<version>-win-x64-setup.exe`. It installs for the current user (no administrator rights) under `%LOCALAPPDATA%\Programs\Folio` and adds **Folio** to Start. It needs Windows 11 24H2 or later. EPUB books use the Microsoft Edge WebView2 Runtime, which is part of Windows 11.
@@ -32,20 +36,26 @@ Your library, reading positions and settings live in `%LOCALAPPDATA%\folio`. Upg
 
 ## Keyboard
 
+"Books with fixed pages" are PDF, DjVu, XPS, comics, TIFF and images; the others are laid out as pages from their text.
+
 | Keys | Action |
 | --- | --- |
 | Right / Left | Next or previous page (the other way round when reading right to left) |
-| Page Down / Page Up, Space / Shift+Space | Down or up a screen (PDF); next or previous page (EPUB) |
-| Ctrl+Right / Ctrl+Left | Next or previous chapter (PDF outline) or section (EPUB) |
+| Page Down / Page Up, Space / Shift+Space | Down or up a screen (fixed pages); next or previous page (laid-out books) |
+| Down / Up | Scroll a little (fixed pages); next or previous page (laid-out books) |
+| Ctrl+Right / Ctrl+Left | Next or previous chapter or section |
 | Home / End | Beginning or end of the book |
-| Ctrl+G | Go to a page (PDF) |
-| Ctrl++ / Ctrl+- / Ctrl+0 | Zoom in, zoom out, actual size (EPUB: text size) |
-| Ctrl+1 / Ctrl+2 | Fit width, fit page (books with fixed pages) |
+| Ctrl+G | Go to a page (fixed pages) |
+| Ctrl++ / Ctrl+- / Ctrl+0 | Zoom in, zoom out, actual size (laid-out books: text size) |
+| Ctrl+1 / Ctrl+2 | Fit width, fit page (fixed pages) |
 | Ctrl+B | Show or hide the Contents pane |
-| Ctrl+F, F3 / Shift+F3 | Find in the book (PDF); next or previous match |
+| Ctrl+F, F3 / Shift+F3 | Find in the book; next or previous match |
 | Ctrl+C | Copy the selected text |
-| Ctrl+O, Ctrl+W | Open a book, close the book |
+| Ctrl+O | Open books, each in its own tab |
+| Ctrl+W | Close the current tab (a middle click on a tab also closes it) |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next or previous tab (also Ctrl+Page Down / Ctrl+Page Up) |
 | F11 | Full screen (Escape leaves it) |
+| F1 | Keyboard shortcuts |
 | Ctrl+, | Settings |
 
 ## Build
