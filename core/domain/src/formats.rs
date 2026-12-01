@@ -106,6 +106,13 @@ pub const FORMATS: &[FormatInfo] = &[
         extensions: &["md", "markdown"],
         layout: Layout::Reflowable,
     },
+    FormatInfo {
+        format: Format::Image,
+        key: "image",
+        name: "image",
+        extensions: &comic::IMAGE_EXTENSIONS,
+        layout: Layout::Paged,
+    },
 ];
 
 /// "PDF and EPUB", for messages.
@@ -163,6 +170,10 @@ pub fn detect(path: &Path) -> Result<Format> {
         .and_then(|mut f| f.read(&mut head))
         .map_err(|e| Error::io("The book could not be opened", &e))?;
     let head = &head[..read];
+    // A picture's signature is exact, and its data could hold any other mark below.
+    if comic::is_picture(head) {
+        return Ok(Format::Image);
+    }
     if head.windows(5).any(|w| w == b"%PDF-") {
         return Ok(Format::Pdf);
     }
@@ -223,7 +234,7 @@ fn by_extension(path: &Path) -> Option<Format> {
 fn unsupported(path: &Path) -> Error {
     let what =
         path.extension().map(|e| format!(".{} files", e.to_string_lossy())).unwrap_or_else(|| "this file".to_owned());
-    Error::new(ErrorKind::Unsupported, format!("Folio cannot open {what}. It opens {} books.", names()))
+    Error::new(ErrorKind::Unsupported, format!("Folio cannot open {what}. It opens {} files.", names()))
 }
 
 /// An OLE compound file: an Office document protected with a password or
@@ -250,7 +261,7 @@ fn compound_file(path: &Path) -> Error {
             "This is a Word 97–2003 document (.doc), which Folio cannot open. Open it in Word or LibreOffice and save it as .docx, then open that.",
         )
     } else {
-        Error::new(ErrorKind::Unsupported, format!("Folio cannot open this file. It opens {} books.", names()))
+        Error::new(ErrorKind::Unsupported, format!("Folio cannot open this file. It opens {} files.", names()))
     }
 }
 
@@ -311,7 +322,7 @@ fn classify_zip(path: &Path) -> Result<Format> {
     by_extension(path).ok_or_else(|| {
         Error::new(
             ErrorKind::Unsupported,
-            format!("This ZIP archive is not a book Folio can open. It opens {} books.", names()),
+            format!("This ZIP archive is not a book Folio can open. It opens {} files.", names()),
         )
     })
 }
@@ -333,6 +344,7 @@ pub fn load(format: Format, path: &Path, id: u64, engines: &Engines) -> Result<L
         Format::OpenDocument => odt::load(path),
         Format::Rtf => rtf::load(path),
         Format::Chm => chm::load(path),
+        Format::Image => comic::load_image(path),
         Format::Comic => {
             let mut head = [0u8; 512];
             let read = File::open(path)
@@ -450,8 +462,24 @@ mod tests {
         }
         assert_eq!(
             names(),
-            "EPUB, PDF, Kindle, DjVu, XPS, Word, OpenDocument, RTF, CHM, FB2, comic book, text, HTML and Markdown"
+            "EPUB, PDF, Kindle, DjVu, XPS, Word, OpenDocument, RTF, CHM, FB2, comic book, text, HTML, Markdown and image"
         );
+    }
+
+    /// Open with and Default apps list exactly the extensions Folio reads.
+    #[test]
+    fn the_installer_registers_every_extension() {
+        let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/installer.iss"))
+            .expect("build/installer.iss");
+        let line = script.lines().find(|l| l.starts_with("#dim Extensions[")).expect("the Extensions array");
+        let count: usize = line["#dim Extensions[".len()..].split(']').next().unwrap().parse().unwrap();
+        let mut registered: Vec<&str> =
+            line.split('"').skip(1).step_by(2).map(|e| e.strip_prefix('.').expect("starts with a dot")).collect();
+        assert_eq!(registered.len(), count, "the array's declared size");
+        let mut read: Vec<&str> = FORMATS.iter().flat_map(|f| f.extensions.iter().copied()).collect();
+        registered.sort_unstable();
+        read.sort_unstable();
+        assert_eq!(registered, read);
     }
 
     #[test]
@@ -463,6 +491,9 @@ mod tests {
         let pdf_named_epub = dir.path().join("book.epub");
         fixtures::write_pdf(&pdf_named_epub).unwrap();
         assert_eq!(detect(&pdf_named_epub).unwrap(), Format::Pdf);
+        let jpeg_named_cbz = dir.path().join("scan.cbz");
+        std::fs::write(&jpeg_named_cbz, [0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F', b'I', b'F']).unwrap();
+        assert_eq!(detect(&jpeg_named_cbz).unwrap(), Format::Image);
 
         let text = dir.path().join("notes.xyz");
         std::fs::write(&text, b"hello").unwrap();

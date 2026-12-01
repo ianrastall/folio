@@ -96,6 +96,7 @@ pub enum Format {
     OpenDocument,
     Rtf,
     Chm,
+    Image,
 }
 
 impl Format {

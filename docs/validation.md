@@ -1,5 +1,10 @@
 # Validation
 
+## 0.12.0 (30 November 2026): images
+
+- Rust tests: 78 in the core (new: a PNG opens as one page titled by its file name, at 0.75 pt a pixel, and draws; a damaged .jpg is refused as damaged; a JPEG named .cbz is detected as an image; the installer's `Extensions` array matches `FORMATS` exactly), 3 at the ABI.
+- Before the change, Explorer's Open with for a .png next to a .djvu of the same name did not list Folio, which was correct then: Folio did not read images. For the .djvu, the handler list Explorer uses (`BHID_EnumAssocHandlers` on the file) gave IrfanView, Folio, calibre, the calibre viewer and Chrome.
+
 ## 0.11.1 (30 November 2026): faster DjVu and comic pages
 
 - A 600 dpi DjVu book (179 pages of 3624 × 5412 bilevel scans): decoding a page with djvu-rs took 25–75 ms, but resizing it to the 2600 px it is shown at took about 620 ms with the image crate's Catmull-Rom. Page and comic resizing now go through `scale::resize_rgba` (fast_image_resize, SIMD): 36 ms for that page. `folio render` at 2600 px, including PNG writing: 0.88 s before, 0.33 s after; a comic page at 2600 px 1.28 s before, 0.76 s after (mostly PNG writing).

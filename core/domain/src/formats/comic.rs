@@ -3,7 +3,8 @@
 //! ("page2" before "page10"); ComicInfo.xml, when present, gives the title
 //! and writer. ZIP and TAR pages are read from the file when drawn; 7z and
 //! RAR archives, which are usually compressed as one stream, are read into
-//! memory once when the book opens.
+//! memory once when the book opens. A picture file on its own (.png, .jpg
+//! and the other page formats) opens the same way, as a book of one page.
 
 use std::cmp::Ordering;
 use std::fs::File;
@@ -24,7 +25,8 @@ use crate::{Error, ErrorKind, Result};
 #[link(name = "advapi32")]
 unsafe extern "system" {}
 
-const IMAGE_EXTENSIONS: [&str; 7] = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "jfif"];
+/// Picture formats Folio decodes, as pages of a comic or as files of their own.
+pub const IMAGE_EXTENSIONS: [&str; 7] = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "jfif"];
 /// Largest archive read into memory (7z and RAR).
 const MAX_IN_MEMORY: u64 = 2 * 1024 * 1024 * 1024;
 /// Largest single page image.
@@ -55,6 +57,16 @@ pub fn kind(head: &[u8]) -> Option<Kind> {
     } else {
         None
     }
+}
+
+/// True when a file starts like a PNG, JPEG, GIF or WebP picture. BMP's
+/// two-byte mark is too weak to go by; those are known by their extension.
+pub fn is_picture(head: &[u8]) -> bool {
+    head.starts_with(b"\x89PNG\r\n\x1a\n")
+        || head.starts_with(&[0xFF, 0xD8, 0xFF])
+        || head.starts_with(b"GIF87a")
+        || head.starts_with(b"GIF89a")
+        || (head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP"))
 }
 
 fn is_image(name: &str) -> bool {
@@ -113,6 +125,8 @@ enum Store {
     /// Offset and length of each page in the file.
     Tar(PathBuf, Vec<(u64, u64)>),
     Memory(Vec<Vec<u8>>),
+    /// A picture file on its own: its one page.
+    File(PathBuf),
 }
 
 struct Comic {
@@ -162,6 +176,12 @@ impl Comic {
             Store::Memory(pages) => {
                 let bytes = &pages[page];
                 Ok(bytes[..bytes.len().min(limit as usize)].to_vec())
+            }
+            Store::File(path) => {
+                let file = File::open(path).map_err(|e| Error::io("The image could not be read", &e))?;
+                let mut bytes = Vec::new();
+                file.take(limit).read_to_end(&mut bytes).map_err(|e| Error::io("The image could not be read", &e))?;
+                Ok(bytes)
             }
         }
     }
@@ -320,6 +340,28 @@ pub fn load(path: &Path, kind: Kind) -> Result<Loaded> {
     })
 }
 
+/// A picture file as a book of one page, titled by its file name.
+pub fn load_image(path: &Path) -> Result<Loaded> {
+    let length = std::fs::metadata(path).map_err(|e| Error::io("The image could not be opened", &e))?.len();
+    if length > MAX_PAGE {
+        return Err(Error::new(ErrorKind::Unsupported, "The image is too large to show (over 256 MB)."));
+    }
+    let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let comic = Comic { names: vec![name], store: Store::File(path.to_owned()), decoded: Mutex::new(None) };
+    let (width, height) =
+        comic.dimensions(0).ok_or_else(|| damaged("The image is damaged or not in a format Folio reads."))?;
+    Ok(Loaded {
+        title: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+        authors: String::new(),
+        language: String::new(),
+        right_to_left: false,
+        pages: vec![(width as f32 * POINTS_PER_PIXEL, height as f32 * POINTS_PER_PIXEL)],
+        spine: Vec::new(),
+        toc: Vec::new(),
+        content: Content::Paged(Arc::new(comic)),
+    })
+}
+
 type Entries = (Vec<(String, Vec<u8>)>, Option<String>);
 
 fn read_7z(path: &Path) -> Result<Entries> {
@@ -466,6 +508,24 @@ mod tests {
         assert_eq!(loaded.pages.len(), 2);
         let Content::Paged(pages) = &loaded.content else { panic!() };
         assert_eq!(&pages.render(0, 5, 10).unwrap()[..4], &[0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn reads_a_picture_as_a_book_of_one_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Cover Art.png");
+        std::fs::write(&path, png(80, 120, [255, 0, 0, 255])).unwrap();
+        assert!(is_picture(&std::fs::read(&path).unwrap()));
+        let loaded = load_image(&path).unwrap();
+        assert_eq!(loaded.title, "Cover Art");
+        assert_eq!(loaded.pages, [(60.0, 90.0)]);
+        let Content::Paged(pages) = &loaded.content else { panic!() };
+        assert_eq!(&pages.render(0, 40, 60).unwrap()[..4], &[0, 0, 255, 255]);
+        assert_eq!(pages.render(1, 40, 60).unwrap_err().kind, ErrorKind::InvalidArgument);
+
+        let broken = dir.path().join("broken.jpg");
+        std::fs::write(&broken, b"not a picture").unwrap();
+        assert_eq!(load_image(&broken).err().unwrap().kind, ErrorKind::Damaged);
     }
 
     #[test]
