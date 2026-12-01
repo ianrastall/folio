@@ -219,26 +219,33 @@ impl Pages for Comic {
         if page as usize >= self.names.len() {
             return Err(Error::new(ErrorKind::InvalidArgument, format!("The book has no page {}.", page + 1)));
         }
-        if width == 0 || height == 0 || width > crate::pdf::MAX_SIDE || height > crate::pdf::MAX_SIDE {
-            return Err(Error::new(
-                ErrorKind::InvalidArgument,
-                format!("A page cannot be drawn at {width} × {height}."),
-            ));
-        }
+        check_size(width, height)?;
         let image = self.decode(page)?;
-        let filter = if width < image.width() { FilterType::Bilinear } else { FilterType::CatmullRom };
         let opaque = !image.color().has_alpha();
-        let source = (image.width(), image.height());
-        let scaled = resize_rgba(image.to_rgba8().into_raw(), source, (width, height), filter, opaque)?;
-        // BGRA, premultiplied onto white paper so transparent pages show as paper.
-        let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
-        for p in scaled.as_chunks::<4>().0 {
-            let [r, g, b, a] = *p;
-            let over = |c: u8| ((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a))) / 255) as u8;
-            pixels.extend_from_slice(&[over(b), over(g), over(r), 255]);
-        }
-        Ok(pixels)
+        on_paper(image.to_rgba8().into_raw(), (image.width(), image.height()), opaque, (width, height))
     }
+}
+
+/// Refuses a size a page cannot be drawn at.
+pub fn check_size(width: u32, height: u32) -> Result<()> {
+    if width == 0 || height == 0 || width > crate::pdf::MAX_SIDE || height > crate::pdf::MAX_SIDE {
+        return Err(Error::new(ErrorKind::InvalidArgument, format!("A page cannot be drawn at {width} × {height}.")));
+    }
+    Ok(())
+}
+
+/// RGBA pixels scaled to `width` × `height` and laid on white paper, as the
+/// BGRA a paged view draws, so transparent parts show as paper.
+pub fn on_paper(rgba: Vec<u8>, source: (u32, u32), opaque: bool, (width, height): (u32, u32)) -> Result<Vec<u8>> {
+    let filter = if width < source.0 { FilterType::Bilinear } else { FilterType::CatmullRom };
+    let scaled = resize_rgba(rgba, source, (width, height), filter, opaque)?;
+    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+    for p in scaled.as_chunks::<4>().0 {
+        let [r, g, b, a] = *p;
+        let over = |c: u8| ((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a))) / 255) as u8;
+        pixels.extend_from_slice(&[over(b), over(g), over(r), 255]);
+    }
+    Ok(pixels)
 }
 
 /// What ComicInfo.xml says: (title, writer, read right to left). Manga

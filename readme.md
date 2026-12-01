@@ -2,7 +2,7 @@
 
 A Windows reader for books in many formats. Part of Jupiter.
 
-Folio opens PDF, EPUB, Kindle books (MOBI, AZW3, AZW, PRC), DjVu, XPS and OpenXPS, Word (DOCX), OpenDocument (ODT), RTF, CHM help files, FB2, comic book archives (CBZ, CBR, CB7, CBT), plain text, HTML, Markdown and single images (PNG, JPEG, GIF, WebP, BMP) in one window, and remembers your place in every book.
+Folio opens PDF, EPUB, Kindle books (MOBI, AZW3, AZW, PRC), DjVu, XPS and OpenXPS, Word (DOCX), OpenDocument (ODT), RTF, CHM help files, FB2, comic book archives (CBZ, CBR, CB7, CBT), plain text, HTML, Markdown, TIFF and single images (PNG, JPEG, GIF, WebP, BMP) in one window, and remembers your place in every book.
 
 - **PDF**: pages in one continuous column, drawn by PDFium at the display's pixel density. Fit width or fit page (each page sized on its own, so a book that mixes page sizes, such as a comic with landscape spreads, shows every page at the width or whole), or a zoom from 25% to 800%, go to a page, and the book's outline in the Contents pane. Search the whole book (Ctrl+F) with matches listed and highlighted, and select text to copy: drag across a page, or double-click a word.
 - **EPUB** (2 and 3): text laid out as pages, two side by side when the window is wide enough. It follows the app's dark or light theme, with your choice of text size and font. The book's table of contents is in the Contents pane, and links inside the book work.
@@ -14,6 +14,7 @@ Folio opens PDF, EPUB, Kindle books (MOBI, AZW3, AZW, PRC), DjVu, XPS and OpenXP
 - **CHM** help files show their own pages, in the order and with the Contents of the help file's table of contents. Pages in older code pages (Cyrillic, Central European and others) are decoded by the help file's language.
 - **FB2** (also zipped as .fb2.zip or .fbz), **text**, **HTML** and **Markdown** are laid out as pages like EPUB. FB2 keeps its sections, poems, epigraphs, notes and pictures. Text files are decoded whatever their encoding, Project Gutenberg's header and licence are set aside, and chapters such as "CHAPTER IV" go in the Contents pane. Markdown headings go in the Contents pane too, and HTML and Markdown show the pictures beside them.
 - **Comic books** (CBZ, CBR, CB7, CBT) show their pages in order ("page2" before "page10"), with the title and writer from ComicInfo.xml when present.
+- **TIFF** (.tif, .tiff): every page of a multi-page TIFF, such as a scanned book or a fax, shown at its paper size from the file's resolution. Bilevel (including CCITT G4 fax), grey, colour, CMYK and palette pages; uncompressed, PackBits, LZW, Deflate, G4 and JPEG compression.
 - **Images** (PNG, JPEG, JFIF, GIF, WebP, BMP) open on their own as a book of one page, with the same zoom and fit modes. Animated GIF and WebP show their first frame.
 - **Two pages and right to left** (View menu, for books with fixed pages): pages side by side in rows, the cover and any landscape spread on a row of their own; and, for manga, each pair read right to left with the Left arrow turning forward. Comics that ComicInfo.xml marks as manga read right to left from the start. Both choices are remembered for each book.
 - **DRM**: Folio does not remove DRM. For a protected book it names the scheme (Adobe, Readium LCP, Apple, Kindle) and the app that opens it, and offers Windows' Open with dialog.

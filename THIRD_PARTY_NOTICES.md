@@ -43,22 +43,23 @@ third-party components, each under its own license.
 
 ## Compiled into folio_ffi.dll (Rust crates)
 
-DjVu books are read by djvu-rs and its djvu-* crates (Lev Matyushkin, MIT). CHM help files are read by libchm (MIT).
+TIFF files are read by the tiff crate (image-rs, MIT), with CCITT fax pages decoded by fax (MIT). DjVu books are read by djvu-rs and its djvu-* crates (Lev Matyushkin, MIT). CHM help files are read by libchm (MIT).
 
 
 | Crate | License |
 | --- | --- |
-| anyhow, base64, bitflags, cfg-if, chardetng, core_detect, crc32fast, either, equivalent, fast_image_resize, fdeflate, filetime, flate2, gif, hashbrown, image, image-webp, indexmap, itertools, itoa, libc, multiversion_no_op, num-traits, png, proc-macro2, quick-error, quote, regex, regex-automata, regex-syntax, roxmltree, scopeguard, serde, serde_core, serde_derive, serde_json, simdutf8, syn, tar, thiserror, thiserror-impl, ttf-parser, typed-path, unicase, unrar, unrar_sys, weezl, widestring, winapi, windows, windows-collections, windows-core, windows-future, windows-implement, windows-interface, windows-link, windows-numerics, windows-result, windows-strings, windows-threading | MIT OR Apache-2.0 |
+| anyhow, base64, bitflags, cfg-if, chardetng, core_detect, crc32fast, either, equivalent, fast_image_resize, fdeflate, filetime, flate2, gif, half, hashbrown, image, image-webp, indexmap, itertools, itoa, libc, multiversion_no_op, num-traits, png, proc-macro2, quick-error, quote, regex, regex-automata, regex-syntax, roxmltree, scopeguard, serde, serde_core, serde_derive, serde_json, simdutf8, syn, tar, thiserror, thiserror-impl, ttf-parser, typed-path, unicase, unrar, unrar_sys, weezl, widestring, winapi, windows, windows-collections, windows-core, windows-future, windows-implement, windows-interface, windows-link, windows-numerics, windows-result, windows-strings, windows-threading | MIT OR Apache-2.0 |
 | adler2 | 0BSD OR MIT OR Apache-2.0 |
 | aho-corasick, byteorder-lite, memchr | Unlicense OR MIT |
 | bytemuck, safe_arch, wide | Zlib OR Apache-2.0 OR MIT |
-| bytes, color_quant, djvu-bitmap, djvu-bzz, djvu-iff, djvu-iw44, djvu-jb2, djvu-pixmap, djvu-rs, djvu-zp, libchm, pulldown-cmark, pulldown-cmark-escape, simd-adler32, zip, zmij | MIT |
+| bytes, color_quant, crunchy, djvu-bitmap, djvu-bzz, djvu-iff, djvu-iw44, djvu-jb2, djvu-pixmap, djvu-rs, djvu-zp, fax, libchm, pulldown-cmark, pulldown-cmark-escape, simd-adler32, tiff, zip, zmij | MIT |
 | encoding_rs | (Apache-2.0 OR MIT) AND BSD-3-Clause |
 | libloading | ISC |
 | lzma-rust2, prost, prost-derive, sevenz-rust2 | Apache-2.0 |
 | miniz_oxide, zune-core, zune-jpeg | MIT OR Zlib OR Apache-2.0 |
 | moxcms, pxfm | BSD-3-Clause OR Apache-2.0 |
 | ppmd-rust | CC0-1.0 OR MIT-0 |
+| zerocopy, zerocopy-derive | BSD-2-Clause OR Apache-2.0 OR MIT |
 | unicode-ident | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | zlib-rs | Zlib |
 

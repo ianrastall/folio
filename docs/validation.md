@@ -1,5 +1,10 @@
 # Validation
 
+## 0.13.0 (30 November 2026): TIFF
+
+- Rust tests: 81 in the core (new: a three-directory TIFF with a thumbnail gives two pages, 300 dpi grey at 72 × 144 pt and RGB without resolution at 0.75 pt a pixel, drawn the right way up; a palette page drawn through its ColorMap; bilevel, 2-bit palette, CMYK and planar 16-bit RGB conversions; short data refused), 3 at the ABI; clippy clean.
+- Files written by Pillow from a 1038 × 1392 cover, drawn with `folio render` at 519 px and compared with the cover at that size (mean difference per channel, of 255): JPEG-in-TIFF YCbCr 2.8/1.9/2.1; LZW palette (64 colours) 2.7/2.0/2.6; Deflate CMYK 2.4/1.6/1.8; PackBits grey 1.8; three-page CCITT G4 at 600 dpi, each page (upright, turned, mirrored) 9.7 against the thresholded cover (edge smoothing), none inverted.
+
 ## 0.12.0 (30 November 2026): images
 
 - Rust tests: 78 in the core (new: a PNG opens as one page titled by its file name, at 0.75 pt a pixel, and draws; a damaged .jpg is refused as damaged; a JPEG named .cbz is detected as an image; the installer's `Extensions` array matches `FORMATS` exactly), 3 at the ABI.

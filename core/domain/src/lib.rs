@@ -97,6 +97,7 @@ pub enum Format {
     Rtf,
     Chm,
     Image,
+    Tiff,
 }
 
 impl Format {

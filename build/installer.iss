@@ -14,7 +14,7 @@
 #define AppUserModelId "IanRastall.Folio"
 #define ProgId "Folio.Book"
 ; Every extension Folio reads (FORMATS in core/domain/src/formats.rs), for Open with and Default apps.
-#dim Extensions[42] {".pdf", ".epub", ".fb2", ".fbz", ".cbz", ".cbr", ".cb7", ".cbt", ".txt", ".html", ".htm", ".xhtml", ".md", ".markdown", ".mobi", ".azw", ".azw3", ".kf8", ".prc", ".djvu", ".djv", ".xps", ".oxps", ".docx", ".docm", ".dotx", ".dotm", ".odt", ".ott", ".fodt", ".rtf", ".chm", ".pdb", ".text", ".xht", ".png", ".jpg", ".jpeg", ".jfif", ".gif", ".webp", ".bmp"}
+#dim Extensions[44] {".pdf", ".epub", ".fb2", ".fbz", ".cbz", ".cbr", ".cb7", ".cbt", ".txt", ".html", ".htm", ".xhtml", ".md", ".markdown", ".mobi", ".azw", ".azw3", ".kf8", ".prc", ".djvu", ".djv", ".xps", ".oxps", ".docx", ".docm", ".dotx", ".dotm", ".odt", ".ott", ".fodt", ".rtf", ".chm", ".pdb", ".text", ".xht", ".png", ".jpg", ".jpeg", ".jfif", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
 #define CapabilitiesKey "Software\IanRastall\" + AppName + "\Capabilities"
 #ifndef AppVersion
   #error AppVersion must be supplied by build.ps1
