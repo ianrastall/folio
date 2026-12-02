@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Jupiter.Folio.App.BrowseWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Jupiter.Folio.App"
+    Title="Browse - Folio">
+
+    <!-- One sample page (or, for books laid out from text, a sample of the text) from each of several books, side by side. -->
+    <Grid x:Name="Root" Background="{ThemeResource JupiterWindowBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Orientation="Horizontal" Spacing="12" Padding="16,12" BorderBrush="{ThemeResource JupiterSeparatorBrush}" BorderThickness="0,0,0,1">
+            <ComboBox x:Name="SampleBox" MinWidth="220" SelectionChanged="OnSampleChanged" AutomationProperties.Name="Page shown from each book">
+                <ComboBoxItem Content="Page 3 of each" Tag="3" />
+                <ComboBoxItem Content="Page 10 of each" Tag="10" />
+                <ComboBoxItem Content="A random page of each" Tag="random" />
+            </ComboBox>
+            <ComboBox x:Name="ZoomBox" MinWidth="120" SelectionChanged="OnZoomChanged" AutomationProperties.Name="Page size">
+                <ComboBoxItem Content="100%" Tag="1" />
+                <ComboBoxItem Content="150%" Tag="1.5" />
+                <ComboBoxItem Content="200%" Tag="2" />
+            </ComboBox>
+            <Button x:Name="RerollButton" Content="Other random pages" Click="OnReroll" Visibility="Collapsed" />
+            <Button Content="Add books…" Click="OnAdd" />
+        </StackPanel>
+
+        <GridView x:Name="Cards" Grid.Row="1" Padding="16,16,0,0" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnCardClick"
+                  AutomationProperties.Name="Books">
+            <GridView.ItemTemplate>
+                <DataTemplate x:DataType="local:BrowseCard">
+                    <Grid Width="600" RowSpacing="4" Padding="8" ToolTipService.ToolTip="{x:Bind Path}" AutomationProperties.Name="{x:Bind Name}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="640" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Border Background="{ThemeResource JupiterSurfaceBrush}" BorderBrush="{ThemeResource JupiterSeparatorBrush}" BorderThickness="1"
+                                CornerRadius="{StaticResource ControlCornerRadius}" Margin="0,0,0,4">
+                            <Grid>
+                                <!-- The page at 100% or larger, so its print or scan quality shows; scroll to see the rest. -->
+                                <ScrollViewer HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Auto" ZoomMode="Disabled"
+                                              AutomationProperties.Name="{x:Bind Shown, Mode=OneWay}">
+                                    <Image Source="{x:Bind Picture, Mode=OneWay}" Width="{x:Bind PictureWidth, Mode=OneWay}"
+                                           Height="{x:Bind PictureHeight, Mode=OneWay}" Stretch="Fill" HorizontalAlignment="Left" VerticalAlignment="Top" />
+                                </ScrollViewer>
+                                <TextBlock Text="{x:Bind Excerpt, Mode=OneWay}" Style="{StaticResource JupiterBodyTextStyle}" TextWrapping="Wrap"
+                                           TextTrimming="WordEllipsis" Padding="16" />
+                                <ProgressRing IsActive="{x:Bind Loading, Mode=OneWay}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <TextBlock Text="{x:Bind Problem, Mode=OneWay}" Style="{StaticResource JupiterCaptionTextStyle}" TextWrapping="Wrap"
+                                           Padding="16" VerticalAlignment="Center" TextAlignment="Center" />
+                            </Grid>
+                        </Border>
+                        <TextBlock Grid.Row="1" Text="{x:Bind Name}" Style="{StaticResource JupiterBodyStrongTextStyle}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Row="2" Text="{x:Bind Detail, Mode=OneWay}" Style="{StaticResource JupiterCaptionTextStyle}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Row="3" Text="{x:Bind Shown, Mode=OneWay}" Style="{StaticResource JupiterCaptionTextStyle}" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                </DataTemplate>
+            </GridView.ItemTemplate>
+        </GridView>
+
+        <!-- Status bar (standard section 6) -->
+        <Grid Grid.Row="2" MinHeight="{StaticResource JupiterStatusBarHeight}" Padding="{StaticResource JupiterStatusBarPadding}"
+              Background="{ThemeResource JupiterSurfaceBrush}" BorderBrush="{ThemeResource JupiterSeparatorBrush}" BorderThickness="0,1,0,0">
+            <TextBlock x:Name="StatusText" Style="{StaticResource JupiterCaptionTextStyle}" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+        </Grid>
+    </Grid>
+</Window>

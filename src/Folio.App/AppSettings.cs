@@ -39,6 +39,12 @@ public sealed class AppSettings : Jupiter.UI.IAccentPreferences, Jupiter.UI.IThe
     /// <summary>Pages that are pictures are read by OCR as they are shown.</summary>
     public bool ReadScannedText { get; set; } = true;
 
+    /// <summary>The page Browse shows from each book: "3", "10" or "random".</summary>
+    public string BrowseSample { get; set; } = "10";
+
+    /// <summary>The size Browse shows pages at: "1", "1.5" or "2" (100% to 200%).</summary>
+    public string BrowseZoom { get; set; } = "1";
+
     /// <summary>The file type last exported to ("md", "txt" or "docx"), offered first next time.</summary>
     public string ExportType { get; set; } = "md";
 

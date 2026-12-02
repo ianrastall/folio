@@ -34,6 +34,12 @@
 
 **Contents pane on the left (section 7, document workspace outline pane).** It is a TreeView of the book's table of contents, expanded when the book has at most 400 entries. The current entry is selected as you read. The tree does not yet scroll to an entry that is out of view.
 
+## Windows
+
+**Title bar (section 6, region 1).** The main window's title is `Book title (Format) - Folio 0.17.0` rather than `Document name - App name`: the format names what kind of file is open, and the version shows which Folio is running. Ian asked for both. Browse's title is `Browse - Folio 0.17.0`. The status bar also starts with the format.
+
+**Browse window size.** Browse opens at 1600 × 1000 (within the display's work area), larger than section 6.1's secondary windows, so two or three pages at 100% fit side by side.
+
 ## OCR
 
 **A bundled native program beside the Rust core.** Scanned pages are read by Windows OCR, called from the Rust core, and by Tesseract, which ships as `tesseract.exe` with its MinGW-built DLLs in a `tesseract` folder beside Folio. Folio starts it as a separate process for each page and reads its output, rather than linking an OCR library into the core. A crash or hang in Tesseract then never reaches Folio, and the GPL and LGPL libraries among its dependencies stay out of Folio's own binaries. The build fetches the UB Mannheim Windows build pinned by SHA-256 and strips its debug information, which needs 7-Zip and GNU strip (MSYS2) as build prerequisites.

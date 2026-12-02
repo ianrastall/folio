@@ -69,6 +69,13 @@ public sealed class FolioCore : IDisposable
 
     public BookInfo OpenBook(string path) => Call(new Request { OpenBook = new OpenBook { Path = path } }).Book;
 
+    /// <summary>Opens a book only to look at: the library is not touched (Browse).</summary>
+    public BookInfo PreviewBook(string path) => Call(new Request { OpenBook = new OpenBook { Path = path, Preview = true } }).Book;
+
+    /// <summary>Reflowable books: a sample of the text from document <paramref name="from"/> on.</summary>
+    public Sample SampleText(ulong bookId, uint from) =>
+        Call(new Request { SampleText = new SampleText { BookId = bookId, From = from } }).Sample;
+
     public void CloseBook(ulong bookId) => Call(new Request { CloseBook = new CloseBook { BookId = bookId } });
 
     public Resource ReadResource(ulong bookId, string path) =>

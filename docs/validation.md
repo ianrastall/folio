@@ -1,5 +1,12 @@
 # Validation
 
+## 0.17.0 (2 December 2026): Browse, format in title and status bars
+
+- Core test: a previewed EPUB is not added to the recent list and has no position; its text sample is plain text from a document of the book; a long sample ends at a word. Binding check: 24 (new: a previewed EPUB gives a text sample).
+- Release build, scratch data folder. The title bar read "Chess Results, 1971-1974 (PDF) - Folio 0.16.0" (the version then) and "… (Word) - …" and "… (OpenDocument) - …" for the others; the status bar "PDF · Page 3 of 473".
+- File > Browse > Books of this type in this folder, from one of three Chess Results PDFs (104–123 MB, 404–473 pages): three cards, page 10 of each at 100%, sharp enough to read the tables and scrollable to the rest of the page; the status bar "3 books · PDF books in output · page 10 of each at 100%". The first version drew whole pages shrunk into small cards; changed to 100% and larger at Ian's request, to judge print quality.
+- Books with this name in this folder, from the Lc0 report as DOCX: the DOCX and ODT side by side, each with a text sample from section 8 of 8, title and author; clicking the ODT card opened it in a new tab. Browsing added nothing to the recent list (two entries, the books opened in tabs).
+
 ## 0.16.0 (2 December 2026): actual size one page at a time
 
 - Release build, the 473-page PDF of chess tables, two pages, Actual size. In a 2400 × 1600 window the pair filled one screen, centred, with no part of the next pair showing and no scroll bars; in full screen the same at full size. Real input through `mouse_event` and `SendKeys`, the status bar read after each: wheel down twice 36–37 → 38–39 → 40–41; wheel up 38–39; tilt right 40–41; tilt left 38–39; six touchpad-sized steps of 20 together moved one pair, 40–41; Down 42–43; Page Up 40–41; Space 42–43; Right 44–45. Reopened, the book came back at 44–45, snapped.

@@ -107,6 +107,16 @@ impl Core {
     /// Opens a book in any supported format, records it in the library and
     /// returns its structure with the saved position.
     pub fn open_book(&self, path: &Path) -> Result<BookInfo> {
+        self.open(path, true)
+    }
+
+    /// Opens a book to look at, as Browse does: the library is not touched,
+    /// so the book is not added to the recent list and no position is given.
+    pub fn preview_book(&self, path: &Path) -> Result<BookInfo> {
+        self.open(path, false)
+    }
+
+    fn open(&self, path: &Path, record: bool) -> Result<BookInfo> {
         if !path.is_file() {
             return Err(Error::new(ErrorKind::NotFound, format!("{} was not found.", path.display())));
         }
@@ -158,10 +168,12 @@ impl Core {
             size,
             fingerprint: fingerprint.clone(),
         };
-        info.position = lock(&self.library).record_open(path, opened).map(|p| clamp_position(&info, p));
-        let layout = lock(&self.library).page_layout(path);
-        info.two_pages = layout.two_pages.unwrap_or(false);
-        info.right_to_left = layout.right_to_left.unwrap_or(info.right_to_left);
+        if record {
+            info.position = lock(&self.library).record_open(path, opened).map(|p| clamp_position(&info, p));
+            let layout = lock(&self.library).page_layout(path);
+            info.two_pages = layout.two_pages.unwrap_or(false);
+            info.right_to_left = layout.right_to_left.unwrap_or(info.right_to_left);
+        }
         let spine = info.spine.iter().map(|item| item.path.clone()).collect();
         let book = OpenBook {
             path: path.to_owned(),
@@ -300,6 +312,42 @@ impl Core {
         export::write(&document, format, path)
     }
 
+    /// Reflowable books: a sample of the book's text, for Browse. From
+    /// document `from` of the reading order on (wrapping round), the first
+    /// with at least [`SAMPLE_MIN`] characters of text gives up to
+    /// [`SAMPLE_MAX`], ending at a word. Returns the document's index and the text.
+    pub fn sample_text(&self, id: u64, from: u32) -> Result<(u32, String)> {
+        self.guarded(id, |book| {
+            let Content::Reflowable(resources) = &book.content else {
+                return Err(Error::new(ErrorKind::InvalidArgument, "Paged books are sampled by drawing a page."));
+            };
+            let count = book.spine.len();
+            if count == 0 {
+                return Ok((0, String::new()));
+            }
+            let mut longest: (u32, String) = (0, String::new());
+            for step in 0..count.min(64) {
+                let index = (from as usize + step) % count;
+                let Ok((media_type, bytes)) = resources.read(&book.spine[index]) else { continue };
+                let declared = media_type
+                    .split(';')
+                    .find_map(|p| p.trim().strip_prefix("charset=").map(|c| c.trim_matches('"').to_owned()))
+                    .or_else(|| formats::declared_encoding(&bytes));
+                let markup = formats::decode_markup(&bytes, declared.as_deref());
+                let text: String = textsearch::document_text(&markup).into_iter().collect();
+                let text = text.trim();
+                let index = u32::try_from(index).unwrap_or(0);
+                if text.chars().count() >= SAMPLE_MIN {
+                    return Ok((index, cut_at_word(text, SAMPLE_MAX)));
+                }
+                if text.len() > longest.1.len() {
+                    longest = (index, cut_at_word(text, SAMPLE_MAX));
+                }
+            }
+            Ok(longest)
+        })
+    }
+
     /// Paged books: reads a page's text by OCR when it has none of its own,
     /// through the cascade in [`crate::ocr`], and keeps it for search,
     /// selection and export. A page read before is not read again.
@@ -368,6 +416,20 @@ impl Core {
     }
 }
 
+/// Browse samples: a document with less text than this is skipped (a cover,
+/// a title page), and a sample is at most this long.
+const SAMPLE_MIN: usize = 600;
+const SAMPLE_MAX: usize = 1500;
+
+fn cut_at_word(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let cut: String = text.chars().take(max).collect();
+    let end = cut.rfind(char::is_whitespace).unwrap_or(cut.len());
+    format!("{}…", cut[..end].trim_end())
+}
+
 fn paged(book: &OpenBook) -> Result<&Arc<dyn crate::book::Pages>> {
     match &book.content {
         Content::Paged(pages) => Ok(pages),
@@ -429,6 +491,22 @@ mod tests {
         assert!(problem.is_none());
         assert_eq!(recent[0].title, "A Sample Book");
         assert!(recent[0].exists);
+    }
+
+    #[test]
+    fn previews_leave_the_library_alone_and_sample_reflowable_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("book.epub");
+        fixtures::write_epub(&path, fixtures::EpubStyle::Epub3).unwrap();
+        let core = Core::new(dir.path(), &dir.path().join("absent-pdfium.dll"));
+        let info = core.preview_book(&path).unwrap();
+        assert!(info.position.is_none());
+        assert!(core.recent(10).0.is_empty());
+        let (index, text) = core.sample_text(info.id, 0).unwrap();
+        assert!((index as usize) < info.spine.len());
+        assert!(!text.is_empty() && !text.contains('<'), "{text}");
+        core.close_book(info.id).unwrap();
+        assert_eq!(cut_at_word("one two three four", 9), "one two…");
     }
 
     #[test]

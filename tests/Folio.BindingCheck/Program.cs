@@ -56,6 +56,9 @@ try
     {
         Check(e.Kind == ErrorKind.InvalidArgument, "an export without a format is InvalidArgument");
     }
+    var preview = core.PreviewBook(Path.Combine(books, "sample.epub"));
+    Check(core.SampleText(preview.BookId, 0).Text.Length > 0, "a previewed EPUB gives a text sample");
+    core.CloseBook(preview.BookId);
     core.SavePosition(epub.BookId, new Position { Index = 1, Fraction = 0.5, Progress = 0.6 });
     core.CloseBook(epub.BookId);
 

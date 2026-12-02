@@ -715,7 +715,22 @@ public sealed partial class MainWindow : Window
         {
             return;
         }
-        var picker = new FileOpenPicker(AppWindow.Id);
+        // Several books can be picked at once; each opens in its own tab and the last is shown.
+        var files = await PickBooksAsync(AppWindow.Id);
+        if (_closed)
+        {
+            return;
+        }
+        for (int i = 0; i < files.Count; i++)
+        {
+            _ = OpenBookAsync(files[i], select: i == files.Count - 1);
+        }
+    }
+
+    /// <summary>Asks for books, in the folder of the book being read; an empty list when none are chosen.</summary>
+    internal async Task<IReadOnlyList<string>> PickBooksAsync(Microsoft.UI.WindowId owner)
+    {
+        var picker = new FileOpenPicker(owner);
         foreach (string extension in _formats.SelectMany(f => f.Extensions).Distinct())
         {
             picker.FileTypeFilter.Add($".{extension}");
@@ -724,16 +739,95 @@ public sealed partial class MainWindow : Window
         {
             picker.SuggestedFolder = folder;
         }
-        // Several books can be picked at once; each opens in its own tab and the last is shown.
-        var files = await picker.PickMultipleFilesAsync();
-        if (_closed || files is null)
+        try
+        {
+            var files = await picker.PickMultipleFilesAsync();
+            return files is null ? [] : files.Select(f => f.Path).ToList();
+        }
+        catch (Exception e) when (e is COMException or UnauthorizedAccessException)
+        {
+            AppLog.Write($"The open dialog could not be shown: {e.Message}");
+            return [];
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Browse
+
+    private BrowseWindow? _browseWindow;
+
+    private async void OnBrowseChosen(object sender, RoutedEventArgs e)
+    {
+        var files = await PickBooksAsync(AppWindow.Id);
+        if (!_closed && files.Count > 0)
+        {
+            ShowBrowse(files, files.Count == 1 ? "1 chosen book" : "chosen books");
+        }
+    }
+
+    /// <summary>Books of the open book's format (any of its extensions) in its folder.</summary>
+    private void OnBrowseSameType(object sender, RoutedEventArgs e)
+    {
+        if (CurrentBook is not { } book || Path.GetDirectoryName(book.Path) is not { } folder)
         {
             return;
         }
-        for (int i = 0; i < files.Count; i++)
+        var extensions = _formats.FirstOrDefault(f => f.Name == book.FormatName)?.Extensions.Select(x => $".{x}").ToHashSet(StringComparer.OrdinalIgnoreCase)
+            ?? [Path.GetExtension(book.Path)];
+        ShowBrowse(BooksIn(folder, path => extensions.Contains(Path.GetExtension(path))), $"{book.FormatName} books in {Path.GetFileName(folder)}");
+    }
+
+    /// <summary>Books with the open book's file name, in any format Folio reads, in its folder.</summary>
+    private void OnBrowseSameName(object sender, RoutedEventArgs e)
+    {
+        if (CurrentBook is not { } book || Path.GetDirectoryName(book.Path) is not { } folder)
         {
-            _ = OpenBookAsync(files[i].Path, select: i == files.Count - 1);
+            return;
         }
+        string stem = Path.GetFileNameWithoutExtension(book.Path);
+        var readable = _formats.SelectMany(f => f.Extensions).Select(x => $".{x}").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        ShowBrowse(BooksIn(folder, path => readable.Contains(Path.GetExtension(path))
+            && string.Equals(Path.GetFileNameWithoutExtension(path), stem, StringComparison.OrdinalIgnoreCase)), $"books named {stem}");
+    }
+
+    private static List<string> BooksIn(string folder, Func<string, bool> wanted)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(folder).Where(wanted).ToList();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Write($"{folder} could not be listed: {e.Message}");
+            return [];
+        }
+    }
+
+    private void ShowBrowse(IReadOnlyList<string> paths, string description)
+    {
+        if (_core is null)
+        {
+            return;
+        }
+        if (paths.Count == 0)
+        {
+            ShowNotice(InfoBarSeverity.Informational, "Nothing to browse", "No other books were found.");
+            return;
+        }
+        if (_browseWindow is null)
+        {
+            _browseWindow = new BrowseWindow(this, _core);
+            _browseWindow.Closed += (_, _) => _browseWindow = null;
+        }
+        _browseWindow.Show(paths, description);
+        _browseWindow.Activate();
+    }
+
+    /// <summary>A book clicked in Browse: open it here, in a tab, and bring this window forward.</summary>
+    internal void OpenFromBrowse(string path)
+    {
+        Activate();
+        _ = OpenBookAsync(path);
     }
 
     private void OnRecentClicked(object sender, ItemClickEventArgs e)
@@ -870,13 +964,16 @@ public sealed partial class MainWindow : Window
         bool opening = _tab is { Book: null };
         bool full = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
         int tabs = BookTabs.TabItems.Count;
-        Title = open ? $"{CurrentBook!.Title} - Folio" : opening ? $"{Path.GetFileName(_tab!.Path)} - Folio" : "Folio";
+        // "Title (PDF) - Folio 0.17.0": the book, its format and Folio's version (an exception to standard 6).
+        Title = open ? $"{CurrentBook!.Title} ({CurrentBook.FormatName}) - {AppTitle}"
+            : opening ? $"{Path.GetFileName(_tab!.Path)} - {AppTitle}" : AppTitle;
         EmptyState.Visibility = tabs > 0 ? Visibility.Collapsed : Visibility.Visible;
         BookTabs.Visibility = tabs > 0 && !full ? Visibility.Visible : Visibility.Collapsed;
         OpeningRing.IsActive = opening;
         OpeningRing.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
         CloseBookItem.IsEnabled = CloseAllBooksItem.IsEnabled = _tab is not null;
         ExportItem.IsEnabled = open && _tab?.Exporting != true;
+        BrowseTypeItem.IsEnabled = BrowseNameItem.IsEnabled = open;
         CloseOtherBooksItem.IsEnabled = NextTabItem.IsEnabled = PreviousTabItem.IsEnabled = tabs > 1;
         foreach (var item in new[] { NextPageItem, PreviousPageItem, StartItem, EndItem })
         {
@@ -1041,7 +1138,8 @@ public sealed partial class MainWindow : Window
             DetailText.Text = "";
             return;
         }
-        StatusText.Text = CurrentView.Location.Length > 0 ? CurrentView.Location : "Opening…";
+        // The format first, so a book opened and forgotten still says what it is.
+        StatusText.Text = $"{CurrentBook.FormatName} · " + (CurrentView.Location.Length > 0 ? CurrentView.Location : "Opening…");
         if (_tab?.Ocr?.Status is { Length: > 0 } reading)
         {
             StatusText.Text += $" · {reading}";
@@ -1741,6 +1839,13 @@ public sealed partial class MainWindow : Window
 
     private void OnSettings(object sender, RoutedEventArgs e) => OpenSettings();
 
+    /// <summary>Folio's version, as "0.17.0".</summary>
+    internal static string AppVersion { get; } =
+        (Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "").Split('+')[0];
+
+    /// <summary>"Folio 0.17.0", for title bars.</summary>
+    internal static string AppTitle => AppVersion.Length > 0 ? $"Folio {AppVersion}" : "Folio";
+
     private void OpenSettings()
     {
         if (_settingsWindow is null)
@@ -1927,6 +2032,7 @@ public sealed partial class MainWindow : Window
         _saveTimer.Stop();
         SaveLayout();
         _settingsWindow?.Close();
+        _browseWindow?.Close();
         foreach (var tab in OpenTabs.ToList())
         {
             CloseTabBook(tab);

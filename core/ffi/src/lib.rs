@@ -122,7 +122,9 @@ pub fn dispatch(core: &Core, req: messages::Request) -> messages::Response {
             if o.path.is_empty() {
                 return error_response(id, messages::ErrorKind::InvalidArgument, "No file was given.");
             }
-            match core.open_book(Path::new(&o.path)) {
+            let opened =
+                if o.preview { core.preview_book(Path::new(&o.path)) } else { core.open_book(Path::new(&o.path)) };
+            match opened {
                 Ok(info) => ok(response::Result::Book(convert::book_to_message(&info))),
                 Err(e) => domain_error(id, &e),
             }
@@ -168,6 +170,10 @@ pub fn dispatch(core: &Core, req: messages::Request) -> messages::Response {
             }
             done(core.export_book(e.book_id, format, Path::new(&e.path)))
         }
+        Some(C::SampleText(s)) => match core.sample_text(s.book_id, s.from) {
+            Ok((index, text)) => ok(response::Result::Sample(messages::Sample { index, text })),
+            Err(e) => domain_error(id, &e),
+        },
         Some(C::OcrPage(o)) => match core.ocr_page(o.book_id, o.page) {
             Ok(folio_core::OcrOutcome::OwnText) => {
                 ok(response::Result::Ocr(messages::OcrResult { own_text: true, ..Default::default() }))
@@ -515,7 +521,10 @@ mod tests {
             core,
             messages::Request {
                 request_id: 7,
-                command: Some(request::Command::OpenBook(messages::OpenBook { path: book.to_str().unwrap().into() })),
+                command: Some(request::Command::OpenBook(messages::OpenBook {
+                    path: book.to_str().unwrap().into(),
+                    preview: false,
+                })),
             },
         );
         assert_eq!(opened.request_id, 7);
@@ -588,6 +597,7 @@ mod tests {
                 request_id: 13,
                 command: Some(request::Command::OpenBook(messages::OpenBook {
                     path: protected.to_str().unwrap().into(),
+                    preview: false,
                 })),
             },
         );
@@ -613,7 +623,10 @@ mod tests {
             core,
             messages::Request {
                 request_id: 1,
-                command: Some(request::Command::OpenBook(messages::OpenBook { path: book.to_str().unwrap().into() })),
+                command: Some(request::Command::OpenBook(messages::OpenBook {
+                    path: book.to_str().unwrap().into(),
+                    preview: false,
+                })),
             },
         );
         let Some(response::Result::Book(info)) = opened.result else { panic!("unexpected {opened:?}") };

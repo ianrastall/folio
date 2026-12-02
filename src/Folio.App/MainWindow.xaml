@@ -23,6 +23,11 @@
                 <MenuFlyoutSubItem x:Name="RecentMenu" Text="Open recent" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem x:Name="ExportItem" Text="Export…" Click="OnExport" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+E" />
+                <MenuFlyoutSubItem Text="Browse">
+                    <MenuFlyoutItem Text="Choose books…" Click="OnBrowseChosen" />
+                    <MenuFlyoutItem x:Name="BrowseTypeItem" Text="Books of this type in this folder" Click="OnBrowseSameType" IsEnabled="False" />
+                    <MenuFlyoutItem x:Name="BrowseNameItem" Text="Books with this name in this folder" Click="OnBrowseSameName" IsEnabled="False" />
+                </MenuFlyoutSubItem>
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem x:Name="CloseBookItem" Text="Close book" Click="OnCloseBook" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+W" />
                 <MenuFlyoutItem x:Name="CloseOtherBooksItem" Text="Close other books" Click="OnCloseOtherBooks" IsEnabled="False" />

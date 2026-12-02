@@ -40,7 +40,22 @@ message Request {
     SavePageLayout save_page_layout = 12;
     ExportBook export_book = 13;
     OcrPage ocr_page = 14;
+    SampleText sample_text = 15;
   }
+}
+
+// Reflowable books: a sample of the text for Browse. From document `from`
+// of the reading order on, the first with enough text to read gives up to
+// about 1500 characters. Replies with Sample.
+message SampleText {
+  uint64 book_id = 1;
+  uint32 from = 2;
+}
+
+message Sample {
+  // The document of the reading order the text comes from.
+  uint32 index = 1;
+  string text = 2;
 }
 
 // Paged books: reads a page's text by OCR when it has no text of its own,
@@ -91,6 +106,9 @@ message SavePageLayout {
 // structure with the saved reading position.
 message OpenBook {
   string path = 1;
+  // Only to look at (Browse): the library is not touched, so the book is
+  // not added to the recent list, and no saved position is returned.
+  bool preview = 2;
 }
 
 message CloseBook {
@@ -354,5 +372,6 @@ message Response {
     Selection selection = 9;
     TextHits text_hits = 10;
     OcrResult ocr = 11;
+    Sample sample = 12;
   }
 }
