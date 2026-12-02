@@ -1344,7 +1344,7 @@ public sealed partial class MainWindow : Window
         ActualSizeItem.IsEnabled = CurrentView is not null;
         double setting = (CurrentView as PageView)?.ZoomSetting ?? 1;
         FitWidthItem.IsChecked = CurrentView is PageView && setting == 0;
-        FitPageItem.IsChecked = CurrentView is PageView && setting < 0;
+        FitPageItem.IsChecked = CurrentView is PageView && setting == -1;
         ShowStatus();
     }
 
@@ -1774,7 +1774,7 @@ public sealed partial class MainWindow : Window
             ("Ctrl+Right / Ctrl+Left", "Next or previous chapter (PDF-style books) or section (EPUB-style books)"),
             ("Home / End", "Beginning or end of the book"),
             ("Ctrl+G", "Go to a page (PDF-style books)"),
-            ("Ctrl++ / Ctrl+- / Ctrl+0", "Zoom in, zoom out, actual size (EPUB-style books: text size)"),
+            ("Ctrl++ / Ctrl+- / Ctrl+0", "Zoom in, zoom out, actual size: 100%, or smaller to fit the window (EPUB-style books: text size)"),
             ("Ctrl+1 / Ctrl+2", "Fit width, fit page (PDF-style books)"),
             ("Ctrl+B", "Show or hide the Contents pane"),
             ("Ctrl+F", "Find text in the book"),

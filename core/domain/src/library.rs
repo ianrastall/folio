@@ -375,6 +375,9 @@ mod tests {
         library.save_position(&book, wild).unwrap();
         let saved = library.record_open(&book, opened("A", "f")).unwrap();
         assert_eq!(saved, Position { index: 1, fraction: 0.0, progress: 1.0, zoom: -1.0 });
+        // Actual size is kept as it is.
+        library.save_position(&book, Position { zoom: -2.0, ..saved }).unwrap();
+        assert_eq!(library.record_open(&book, opened("A", "f")).unwrap().zoom, -2.0);
     }
 
     #[test]

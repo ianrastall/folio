@@ -75,6 +75,11 @@ public sealed partial class PageView : UserControl, IReaderView
         _core = core;
         _book = book;
         _zoom = book.HasPosition ? book.Position.Zoom : 0;
+        // Before 0.15.1, 100% was a fixed scale; it is now Actual size, which fits the window when it must.
+        if (_zoom == 1)
+        {
+            _zoom = ActualSizeZoom;
+        }
         _twoPages = book.TwoPages;
         _rightToLeft = book.RightToLeft;
         _restore = book.HasPosition ? book.Position : null;
@@ -234,7 +239,8 @@ public sealed partial class PageView : UserControl, IReaderView
             {
                 // A lone portrait page among pairs takes half the width, like its neighbours.
                 double available = _twoPages && !Landscape(a) ? width / 2 : width;
-                _scales[a] = _zoom switch { 0 => available / W(a), < 0 => Math.Min(available / W(a), height / H(a)), _ => _zoom };
+                double whole = Math.Min(available / W(a), height / H(a));
+                _scales[a] = _zoom switch { 0 => available / W(a), ActualSizeZoom => Math.Min(1, whole), < 0 => whole, _ => _zoom };
             }
             else
             {
@@ -246,6 +252,11 @@ public sealed partial class PageView : UserControl, IReaderView
                 }
                 _scales[a] = _zoom <= 0 ? shared / H(a) : _zoom;
                 _scales[b] = _zoom <= 0 ? shared / H(b) : _zoom;
+                // Actual size: both at 100% when the pair fits whole, otherwise the pair fitted.
+                if (_zoom == ActualSizeZoom && _scales[a] >= 1 && _scales[b] >= 1)
+                {
+                    _scales[a] = _scales[b] = 1;
+                }
             }
             double rowHeight = 0;
             for (int i = a; i <= b; i++)
@@ -797,12 +808,19 @@ public sealed partial class PageView : UserControl, IReaderView
         double next = direction > 0
             ? ZoomSteps.FirstOrDefault(z => z > EffectiveScale + 1e-3, MaxScale)
             : ZoomSteps.LastOrDefault(z => z < EffectiveScale - 1e-3, ZoomSteps[0]);
-        SetZoom(next);
+        // The 100% step is Actual size.
+        SetZoom(next == 1 ? ActualSizeZoom : next);
     }
 
-    public void ResetZoom() => SetZoom(1);
+    public void ResetZoom() => SetZoom(ActualSizeZoom);
 
-    /// <summary>0 fits the width, -1 fits the page, otherwise a scale.</summary>
+    /// <summary>
+    /// Actual size: pages at 100%, or smaller when they would not fit the
+    /// view whole, so a window shows what full screen shows, only smaller.
+    /// </summary>
+    public const double ActualSizeZoom = -2;
+
+    /// <summary>0 fits the width, -1 fits the page, <see cref="ActualSizeZoom"/>, otherwise a scale.</summary>
     public void SetZoom(double zoom)
     {
         _zoom = zoom;

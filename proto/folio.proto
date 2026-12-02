@@ -223,7 +223,8 @@ message Position {
   double fraction = 2;
   // How far through the whole book the reader is, 0 to 1, for the recent list.
   double progress = 3;
-  // Paged books only: 0 fits the width, -1 fits the page, otherwise a scale (1 = 100%).
+  // Paged books only: 0 fits the width, -1 fits the page, -2 actual size
+  // (100%, or smaller to fit the view whole), otherwise a scale (1 = 100%).
   double zoom = 4;
 }
 

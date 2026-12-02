@@ -1,5 +1,11 @@
 # Validation
 
+## 0.15.1 (2 December 2026): actual size in a window
+
+- Reported: two pages at actual size fitted in full screen but scrolled in a window. The book's saved zoom was 1.0, a fixed 100%; at 200% display scaling full screen gives about 1920 × 1080 for the pages, the window with its panes much less.
+- Release build, scratch data folder, a 473-page PDF of chess tables in a 2400 × 1600 window with the Contents pane: Two pages on, View > Actual size showed pages 10–11 whole at 60%; in full screen the same pair filled the height at full size.
+- Core test: a saved zoom of -2 is kept; other negative values still become -1.
+
 ## 0.15.0 (1 December 2026): OCR
 
 - Rust tests: 101 in the core (new: words both engines read alike are settled and the rest disputed, a Windows-only word below a Tesseract line gets a line of its own; a re-reading matching either engine wins, otherwise the surest reading with Windows at 60; a speck only Tesseract saw is dropped when re-reading finds nothing; reading order and fractional boxes; readings kept and found again, a key that could leave the store refused; Tesseract TSV parsed; end to end with PDFium and the bundled Tesseract: a PDF page with text is not read, the same page as a PNG has no text until read, then "lamp" is found three times, and a new core finds the reading in the store).

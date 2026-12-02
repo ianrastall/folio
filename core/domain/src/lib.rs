@@ -136,7 +136,8 @@ pub struct Position {
     pub fraction: f64,
     /// How far through the whole book, 0 to 1.
     pub progress: f64,
-    /// PDF only: 0 fits the width, -1 fits the page, otherwise a scale.
+    /// Paged books: 0 fits the width, -1 fits the page, -2 actual size
+    /// (100%, or smaller to fit the view), otherwise a scale.
     #[serde(default)]
     pub zoom: f64,
 }
@@ -147,6 +148,8 @@ impl Position {
         let unit = |v: f64| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
         let zoom = if !self.zoom.is_finite() {
             0.0
+        } else if self.zoom == -2.0 {
+            -2.0
         } else if self.zoom < 0.0 {
             -1.0
         } else {
