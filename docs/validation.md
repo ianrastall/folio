@@ -1,5 +1,10 @@
 # Validation
 
+## 0.16.0 (2 December 2026): actual size one page at a time
+
+- Release build, the 473-page PDF of chess tables, two pages, Actual size. In a 2400 × 1600 window the pair filled one screen, centred, with no part of the next pair showing and no scroll bars; in full screen the same at full size. Real input through `mouse_event` and `SendKeys`, the status bar read after each: wheel down twice 36–37 → 38–39 → 40–41; wheel up 38–39; tilt right 40–41; tilt left 38–39; six touchpad-sized steps of 20 together moved one pair, 40–41; Down 42–43; Page Up 40–41; Space 42–43; Right 44–45. Reopened, the book came back at 44–45, snapped.
+- Switching to Fit width brought back free scrolling and the scroll bar: one wheel notch moved part of a pair.
+
 ## 0.15.1 (2 December 2026): actual size in a window
 
 - Reported: two pages at actual size fitted in full screen but scrolled in a window. The book's saved zoom was 1.0, a fixed 100%; at 200% display scaling full screen gives about 1920 × 1080 for the pages, the window with its panes much less.

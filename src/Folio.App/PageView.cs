@@ -231,7 +231,10 @@ public sealed partial class PageView : UserControl, IReaderView
             i += pair ? 2 : 1;
         }
         var rowWidths = new double[rows.Count];
-        double y = PageMargin, maxWidth = 0;
+        // Actual size shows one row per screen: each row has a slot the height
+        // of the view, centred in it, and the view moves a slot at a time.
+        bool snapped = Snapped;
+        double y = snapped ? 0 : PageMargin, maxWidth = 0;
         for (int r = 0; r < rows.Count; r++)
         {
             var (a, b) = rows[r];
@@ -267,19 +270,28 @@ public sealed partial class PageView : UserControl, IReaderView
                 rowHeight = Math.Max(rowHeight, _heights[i]);
                 rowWidths[r] += _widths[i];
             }
+            // A row's region runs from _tops - Gap / 2 for _rowHeights + Gap.
+            double slot = snapped ? Math.Max(_scroll.ViewportHeight, rowHeight + Gap) : rowHeight + Gap;
+            double rowTop = snapped ? y + Math.Round((slot - rowHeight) / 2) : y;
             for (int i = a; i <= b; i++)
             {
-                _tops[i] = y;
-                _rowHeights[i] = rowHeight;
-                _pageTops[i] = y + Math.Round((rowHeight - _heights[i]) / 2);
+                _tops[i] = snapped ? y + Gap / 2 : y;
+                _rowHeights[i] = snapped ? slot - Gap : rowHeight;
+                _pageTops[i] = rowTop + Math.Round((rowHeight - _heights[i]) / 2);
                 _rowStart[i] = a;
                 _rowEnd[i] = b;
             }
-            y += rowHeight + Gap;
+            y += slot;
             maxWidth = Math.Max(maxWidth, rowWidths[r]);
         }
         _canvas.Width = Math.Max(_scroll.ViewportWidth, maxWidth + 2 * PageMargin);
-        _canvas.Height = y - Gap + PageMargin;
+        _canvas.Height = snapped ? y : y - Gap + PageMargin;
+        // Snapped, the view moves only a whole row at a time, never by free scrolling.
+        _scroll.VerticalScrollMode = snapped ? ScrollMode.Disabled : ScrollMode.Auto;
+        _scroll.VerticalScrollBarVisibility = snapped ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto;
+        // A fitted row is never wider than the view, though rounding can make it a pixel over.
+        _scroll.HorizontalScrollMode = snapped ? ScrollMode.Disabled : ScrollMode.Auto;
+        _scroll.HorizontalScrollBarVisibility = snapped ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto;
         // Each row centred; in a pair the first page is on the left, or on the right when pages progress right to left.
         for (int r = 0; r < rows.Count; r++)
         {
@@ -300,7 +312,8 @@ public sealed partial class PageView : UserControl, IReaderView
         {
             int page = (int)Math.Min(place.Index, (uint)(count - 1));
             page = _rowStart[page];
-            vertical = Math.Clamp(_tops[page] - Gap / 2 + place.Fraction * _rowHeights[page], 0, Math.Max(0, _canvas.Height - _scroll.ViewportHeight));
+            double into = snapped ? 0 : place.Fraction * _rowHeights[page];
+            vertical = Math.Clamp(_tops[page] - Gap / 2 + into, 0, Math.Max(0, _canvas.Height - _scroll.ViewportHeight));
             _target = vertical;
         }
         // One call for both axes: a second call before the first applies would undo it.
@@ -499,6 +512,12 @@ public sealed partial class PageView : UserControl, IReaderView
         var hit = _hits[index];
         if (hit.Page >= PageCount)
         {
+            return;
+        }
+        if (Snapped)
+        {
+            GoToPage(hit.Page);
+            DrawAllMarks();
             return;
         }
         double top = hit.Rects.Count > 0 ? hit.Rects.Min(r => r.Top) : 0;
@@ -747,6 +766,18 @@ public sealed partial class PageView : UserControl, IReaderView
         }
         double offset = Offset, screen = _scroll.ViewportHeight;
         int top = TopPage();
+        if (Snapped)
+        {
+            switch (navigation)
+            {
+                case Navigation.NextPage or Navigation.ScreenDown or Navigation.LineDown:
+                    StepRow(1);
+                    return;
+                case Navigation.PreviousPage or Navigation.ScreenUp or Navigation.LineUp:
+                    StepRow(-1);
+                    return;
+            }
+        }
         switch (navigation)
         {
             case Navigation.NextPage:
@@ -787,11 +818,25 @@ public sealed partial class PageView : UserControl, IReaderView
 
     public bool HasChapters => _targets.Length > 0;
 
+    /// <summary>Actual size: one row per screen, moved a whole row at a time.</summary>
+    private bool Snapped => _zoom == ActualSizeZoom;
+
+    /// <summary>Snapped: shows the next (1) or previous (-1) row whole.</summary>
+    private void StepRow(int direction)
+    {
+        int top = PageAt(Offset + _scroll.ViewportHeight / 2);
+        int page = direction > 0 ? _rowEnd[top] + 1 : top - 1;
+        if (page >= 0 && page < PageCount)
+        {
+            GoToPage(_rowStart[page]);
+        }
+    }
+
     public void GoToPage(int page)
     {
         if (_laidOut && page >= 0 && page < PageCount)
         {
-            ScrollTo(_tops[page] - Gap / 2);
+            ScrollTo(_tops[_rowStart[page]] - Gap / 2);
         }
     }
 
@@ -827,17 +872,46 @@ public sealed partial class PageView : UserControl, IReaderView
         Relayout();
     }
 
+    private int _wheel;
+    private long _lastStep;
+
     private void OnWheel(object sender, PointerRoutedEventArgs e)
     {
+        var properties = e.GetCurrentPoint(_scroll).Properties;
+        int delta = properties.MouseWheelDelta;
         if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control))
         {
-            int delta = e.GetCurrentPoint(_scroll).Properties.MouseWheelDelta;
             if (delta != 0)
             {
                 Zoom(Math.Sign(delta));
                 e.Handled = true;
             }
+            return;
         }
+        if (!Snapped || delta == 0)
+        {
+            return;
+        }
+        // Snapped: a wheel notch (120) down or right is the next row, up or
+        // left the previous one; right and left follow the reading direction.
+        // A touchpad's small steps add up to a notch, and a row is not
+        // stepped twice within 120 ms, so one flick moves one row.
+        int forward = properties.IsHorizontalMouseWheel ? (_rightToLeft ? -delta : delta) : -delta;
+        _wheel += forward;
+        e.Handled = true;
+        if (Math.Abs(_wheel) < 120)
+        {
+            return;
+        }
+        int direction = Math.Sign(_wheel);
+        _wheel = 0;
+        long now = Environment.TickCount64;
+        if (now - _lastStep < 120)
+        {
+            return;
+        }
+        _lastStep = now;
+        StepRow(direction);
     }
 
     public void FocusReader() => _scroll.Focus(FocusState.Programmatic);

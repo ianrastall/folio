@@ -4,7 +4,7 @@ A Windows reader for books in many formats. Part of Jupiter.
 
 Folio opens PDF, EPUB, Kindle books (MOBI, AZW3, AZW, PRC), DjVu, XPS and OpenXPS, Word (DOCX), OpenDocument (ODT), RTF, CHM help files, FB2, comic book archives (CBZ, CBR, CB7, CBT), plain text, HTML, Markdown, TIFF and single images (PNG, JPEG, GIF, WebP, BMP) in one window, and remembers your place in every book.
 
-- **PDF**: pages in one continuous column, drawn by PDFium at the display's pixel density. Fit width or fit page (each page sized on its own, so a book that mixes page sizes, such as a comic with landscape spreads, shows every page at the width or whole), Actual size (100%, shrunk just enough to fit when the window is too small for it, so two pages side by side stay whole in a window as in full screen), or a zoom from 25% to 800%, go to a page, and the book's outline in the Contents pane. Search the whole book (Ctrl+F) with matches listed and highlighted, and select text to copy: drag across a page, or double-click a word.
+- **PDF**: pages in one continuous column, drawn by PDFium at the display's pixel density. Fit width or fit page (each page sized on its own, so a book that mixes page sizes, such as a comic with landscape spreads, shows every page at the width or whole), Actual size (100%, shrunk just enough to fit when the window is too small for it, showing one page or pair at a time: the wheel, the arrow keys, Page Up and Page Down and Space move a whole page or pair, never part of one), or a zoom from 25% to 800%, go to a page, and the book's outline in the Contents pane. Search the whole book (Ctrl+F) with matches listed and highlighted, and select text to copy: drag across a page, or double-click a word.
 - **EPUB** (2 and 3): text laid out as pages, two side by side when the window is wide enough. It follows the app's dark or light theme, with your choice of text size and font. The book's table of contents is in the Contents pane, and links inside the book work.
 - **Kindle books without DRM** (AZW3/KF8, MOBI, AZW, PRC and PalmDOC) are laid out as pages like EPUB, with their own styles, pictures, fonts, links and Contents. Books with Kindle DRM, Topaz and KFX books are named as such; open them in the Kindle app.
 - **DjVu** pages are shown like PDF pages, with the book's bookmarks in the Contents pane. Where a scan has a hidden text layer (from OCR), it can be searched and its text selected and copied.
@@ -48,7 +48,7 @@ Your library, reading positions and settings live in `%LOCALAPPDATA%\folio`. Upg
 | Ctrl+Right / Ctrl+Left | Next or previous chapter or section |
 | Home / End | Beginning or end of the book |
 | Ctrl+G | Go to a page (fixed pages) |
-| Ctrl++ / Ctrl+- / Ctrl+0 | Zoom in, zoom out, actual size: 100%, or smaller when the pages would not fit the window (laid-out books: text size) |
+| Ctrl++ / Ctrl+- / Ctrl+0 | Zoom in, zoom out, actual size: one page or pair at a time, at 100% or smaller to fit the window (laid-out books: text size) |
 | Ctrl+1 / Ctrl+2 | Fit width, fit page (fixed pages) |
 | Ctrl+B | Show or hide the Contents pane |
 | Ctrl+F, F3 / Shift+F3 | Find in the book; next or previous match |
