@@ -140,6 +140,8 @@ public sealed partial class BrowseWindow : Window
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _watchTimer;
     private int _watchDirty;
     private bool _updatingCatalog;
+    private IReadOnlyList<BrowseCopyGroup> _copyGroups = [];
+    private bool _updatingCopyGroups;
     private BrowseFolderIndex? _folderIndex;
     private CancellationTokenSource? _folderScan, _folderSearch;
     private bool _hasSearchedFolder;
@@ -227,6 +229,7 @@ public sealed partial class BrowseWindow : Window
         _folder = null;
         _watchedFolders = null;
         FolderSearch.Visibility = Visibility.Collapsed;
+        ResetCopyNavigation();
         ResetCardActions();
         ReplaceBooks(paths, description);
     }
@@ -270,9 +273,11 @@ public sealed partial class BrowseWindow : Window
     private void BeginFolderView(string label, bool showResults)
     {
         CancelFolderWork();
-        _hasSearchedFolder = showResults;
+        _hasSearchedFolder = showResults || MultipleCopies;
         ResetCardActions();
+        ResetCopyNavigation();
         FolderSearch.Visibility = Visibility.Visible;
+        AddBooksButton.IsEnabled = !MultipleCopies;
         ChangeFolderButton.Visibility = _watchedFolders is null ? Visibility.Visible : Visibility.Collapsed;
         FolderText.Text = label;
         FileTypeBox.ItemsSource = new[] { AllFileTypes };
@@ -868,7 +873,7 @@ public sealed partial class BrowseWindow : Window
     private async void OnAdd(object sender, RoutedEventArgs e)
     {
         var paths = await _main.PickBooksAsync(AppWindow.Id);
-        if (!_closed && paths.Count > 0)
+        if (!_closed && paths.Count > 0 && (!HasFolderScope || !MultipleCopies))
         {
             AddBooks(paths, restoreHidden: true);
         }
@@ -925,6 +930,10 @@ public sealed partial class BrowseWindow : Window
                 _bestPath = null;
             }
             ReplaceCard(card, null);
+            if (HasFolderScope && MultipleCopies)
+            {
+                _ = SearchFolderAsync();
+            }
         }
     }
 
@@ -1111,6 +1120,90 @@ public sealed partial class BrowseWindow : Window
 
     private async void OnSearch(object sender, RoutedEventArgs e) => await SearchFolderAsync();
 
+    private bool MultipleCopies => MultipleCopiesBox.IsChecked == true;
+
+    private async void OnCopyModeChanged(object sender, RoutedEventArgs e)
+    {
+        if (!HasFolderScope)
+        {
+            return;
+        }
+        AddBooksButton.IsEnabled = !MultipleCopies;
+        ResetCopyNavigation();
+        await SearchFolderAsync();
+    }
+
+    private void ResetCopyNavigation()
+    {
+        _copyGroups = [];
+        CopyGroupBox.ItemsSource = null;
+        CopyNavigation.Visibility = Visibility.Collapsed;
+        AddBooksButton.IsEnabled = !HasFolderScope || !MultipleCopies;
+    }
+
+    private void ApplyCopyGroups(IReadOnlyList<BrowseCopyGroup> groups, BrowseFolderIndex index)
+    {
+        int oldIndex = CopyGroupBox.SelectedIndex;
+        string? oldKey = oldIndex >= 0 && oldIndex < _copyGroups.Count ? _copyGroups[oldIndex].Key : null;
+        if (groups.Count == 0)
+        {
+            ResetCopyNavigation();
+            ReplaceBooks([], "No likely copies match the current filters." + UnreadableFolders(index));
+            return;
+        }
+        _copyGroups = groups;
+        _updatingCopyGroups = true;
+        CopyGroupBox.ItemsSource = groups.Select((group, i) => $"{i + 1}. {group.Title} ({group.Paths.Count})").ToArray();
+        int match = Array.FindIndex(groups.ToArray(), group => StringComparer.OrdinalIgnoreCase.Equals(group.Key, oldKey));
+        CopyGroupBox.SelectedIndex = match >= 0 ? match : Math.Clamp(oldIndex, 0, groups.Count - 1);
+        _updatingCopyGroups = false;
+        CopyNavigation.Visibility = Visibility.Visible;
+        ShowCopyGroup(CopyGroupBox.SelectedIndex);
+    }
+
+    private void OnCopyGroupSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_updatingCopyGroups && CopyGroupBox.SelectedIndex >= 0)
+        {
+            ShowCopyGroup(CopyGroupBox.SelectedIndex);
+        }
+    }
+
+    private void ShowCopyGroup(int selected)
+    {
+        var paths = _copyGroups[selected].Paths;
+        PreviousCopyGroup.IsEnabled = selected > 0;
+        NextCopyGroup.IsEnabled = selected + 1 < _copyGroups.Count;
+        ReplaceBooks(paths, $"Group {selected + 1:N0} of {_copyGroups.Count:N0}", paths.Count);
+        if (_cards.Count > 0)
+        {
+            Cards.ScrollIntoView(_cards[0], ScrollIntoViewAlignment.Leading);
+        }
+    }
+
+    private void StepCopyGroup(int step)
+    {
+        int index = CopyGroupBox.SelectedIndex + step;
+        if (index >= 0 && index < _copyGroups.Count)
+        {
+            CopyGroupBox.SelectedIndex = index;
+        }
+    }
+
+    private void OnPreviousCopyGroup(object sender, RoutedEventArgs e) => StepCopyGroup(-1);
+
+    private void OnNextCopyGroup(object sender, RoutedEventArgs e) => StepCopyGroup(1);
+
+    private void OnCopyWheel(object sender, PointerRoutedEventArgs e)
+    {
+        int delta = e.GetCurrentPoint(CopyNavigation).Properties.MouseWheelDelta;
+        if (delta != 0)
+        {
+            StepCopyGroup(-Math.Sign(delta));
+            e.Handled = true;
+        }
+    }
+
     private async void OnFilterKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Enter)
@@ -1242,11 +1335,12 @@ public sealed partial class BrowseWindow : Window
             FileTypeBox.ItemsSource = fileTypes;
             FileTypeBox.SelectedIndex = Math.Max(0, selectedType);
             FileTypeBox.IsEnabled = index.Extensions.Count > 0;
-            if (selectedType < 0 && changedSource is null)
+            if (selectedType < 0 && (changedSource is null || MultipleCopies))
             {
+                ResetCopyNavigation();
                 ReplaceBooks([], $"No {extension} files found. Choose another file type{UnreadableFolders(index)}");
             }
-            else if (_searchRequestedDuringScan || ((changedSource is null || watched is not null) && _hasSearchedFolder))
+            else if (_searchRequestedDuringScan || MultipleCopies || ((changedSource is null || watched is not null) && _hasSearchedFolder))
             {
                 if (selectedType >= 0)
                 {
@@ -1281,6 +1375,7 @@ public sealed partial class BrowseWindow : Window
         {
             if (_folderScan == scan)
             {
+                ResetCopyNavigation();
                 ReplaceBooks([], "The folder could not be searched.");
                 AppLog.Write($"Browse could not search {folder}: {e.Message}");
             }
@@ -1319,9 +1414,18 @@ public sealed partial class BrowseWindow : Window
         _folderSearch = search;
         var filter = new BrowseFolderFilter(SelectedExtension, WordsBox.Text, SpecificBox.Text, SelectedEdition);
         var hidden = new HashSet<string>(_hiddenPaths, StringComparer.OrdinalIgnoreCase);
-        StatusText.Text = "Searching filenames…";
+        StatusText.Text = MultipleCopies ? "Finding likely copies…" : "Searching filenames…";
         try
         {
+            if (MultipleCopies)
+            {
+                var groups = await Task.Run(() => index.FindCopyGroups(filter, search.Token, hidden));
+                if (_folderSearch == search)
+                {
+                    ApplyCopyGroups(groups, index);
+                }
+                return;
+            }
             var matches = await Task.Run(() => index.Find(filter, MaxBooks, search.Token, hidden));
             if (_folderSearch == search)
             {

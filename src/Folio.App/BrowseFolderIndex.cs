@@ -1,5 +1,6 @@
 using System.IO.Enumeration;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using Jupiter.Folio.Interop;
 using Jupiter.Folio.Interop.Messages;
 
@@ -8,6 +9,8 @@ namespace Jupiter.Folio.App;
 internal sealed record BrowseFolderFilter(string? Extension, string AnyWords, string SpecificString, string? Edition = null);
 
 internal sealed record BrowseFolderMatches(IReadOnlyList<string> Paths, int Count);
+
+internal sealed record BrowseCopyGroup(string Key, string Title, IReadOnlyList<string> Paths);
 
 /// <summary>A snapshot of readable filenames in one folder scope. Building it never opens book files.</summary>
 internal sealed partial class BrowseFolderIndex
@@ -36,9 +39,17 @@ internal sealed partial class BrowseFolderIndex
         foreach (string[] batch in _paths.Chunk(256))
         {
             cancellation.ThrowIfCancellationRequested();
-            foreach (CatalogMatch book in core.MatchCatalog(batch))
+            // Catalog lookup can use the filename without a scan or copy suffix.
+            // Keep the on-disk paths as the keys even when several share that title.
+            var originals = batch.ToLookup(CatalogPath, StringComparer.OrdinalIgnoreCase);
+            foreach (CatalogMatch book in core.MatchCatalog(originals.Select(group => group.Key)))
             {
-                _catalog.Add(book.Path, book);
+                foreach (string path in originals[book.Path])
+                {
+                    var match = book.Clone();
+                    match.Path = path;
+                    _catalog.Add(path, match);
+                }
             }
         }
     }
@@ -142,12 +153,104 @@ internal sealed partial class BrowseFolderIndex
 
     public BrowseFolderMatches Find(BrowseFolderFilter filter, int limit, CancellationToken cancellation, IReadOnlySet<string>? hidden = null)
     {
-        var words = filter.AnyWords.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        string specific = filter.SpecificString.Trim();
-        bool wildcard = specific.Contains('*') || specific.Contains('?');
         // Keep just the first books in natural order while still counting every match.
         var first = new PriorityQueue<string, string>(Comparer<string>.Create((a, b) => ComparePaths(b, a)));
         int count = 0;
+        foreach (string path in MatchingPaths(filter, cancellation, hidden))
+        {
+            count++;
+            if (first.Count < limit)
+            {
+                first.Enqueue(path, path);
+            }
+            else if (first.TryPeek(out _, out var last) && ComparePaths(path, last) < 0)
+            {
+                first.DequeueEnqueue(path, path);
+            }
+        }
+        var matches = new string[first.Count];
+        for (int i = matches.Length - 1; i >= 0; i--)
+        {
+            matches[i] = first.Dequeue();
+        }
+        return new BrowseFolderMatches(matches, count);
+    }
+
+    public IReadOnlyList<BrowseCopyGroup> FindCopyGroups(BrowseFolderFilter filter, CancellationToken cancellation,
+        IReadOnlySet<string>? hidden = null)
+    {
+        var groups = new Dictionary<string, (string Title, List<string> Paths)>(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in MatchingPaths(filter, cancellation, hidden))
+        {
+            string title = CopyStem(path);
+            string nameKey = WordSeparators().Replace(title.Replace("'", "").Replace("’", ""), " ").Trim();
+            if (nameKey.ToLowerInvariant() is "" or "cover" or "folder" or "readme" or "index")
+            {
+                continue;
+            }
+            string key = $"file:{nameKey}";
+            if (_catalog.TryGetValue(path, out var matched))
+            {
+                title = $"{matched.Title} · {matched.Edition}";
+                key = $"catalog:{matched.Title}\t{matched.Edition}\t{matched.BookType}";
+            }
+            if (!groups.TryGetValue(key, out var group))
+            {
+                group = (title, []);
+                groups.Add(key, group);
+            }
+            group.Paths.Add(path);
+        }
+
+        var results = new List<BrowseCopyGroup>();
+        foreach (var (key, group) in groups)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (group.Paths.Count > 1)
+            {
+                group.Paths.Sort(ComparePaths);
+                string title = _catalog.ContainsKey(group.Paths[0]) ? group.Title : CopyStem(group.Paths[0]);
+                results.Add(new BrowseCopyGroup(key, title, group.Paths));
+            }
+        }
+        results.Sort((a, b) =>
+        {
+            int order = ComparePaths(a.Title, b.Title);
+            return order == 0 ? StringComparer.OrdinalIgnoreCase.Compare(a.Key, b.Key) : order;
+        });
+        return results;
+    }
+
+    private static string CatalogPath(string path)
+    {
+        string stem = CopyStem(path);
+        return stem == Path.GetFileNameWithoutExtension(path)
+            ? path : Path.Combine(Path.GetDirectoryName(path) ?? "", stem + Path.GetExtension(path));
+    }
+
+    private static string CopyStem(string path)
+    {
+        string stem = Path.GetFileNameWithoutExtension(path);
+        while (CopySuffix().Match(stem) is { Success: true, Index: > 0 } suffix)
+        {
+            stem = stem[..suffix.Index].TrimEnd(' ', '_', '.', '-');
+        }
+        return stem;
+    }
+
+    // Keep years, volume numbers and edition labels. Only strip explicit copy or scan labels.
+    [GeneratedRegex(@"(?:\s*[-_]\s*copy(?:\s*\(\d+\))?|\s*[\[(]\s*(?:copy(?:\s+\d+)?|ocr|scan(?:ned)?|retail|digital|\d+\s*dpi)\s*[\])])$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CopySuffix();
+
+    [GeneratedRegex(@"[^\p{L}\p{N}]+")]
+    private static partial Regex WordSeparators();
+
+    private IEnumerable<string> MatchingPaths(BrowseFolderFilter filter, CancellationToken cancellation, IReadOnlySet<string>? hidden)
+    {
+        var words = filter.AnyWords.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        string specific = filter.SpecificString.Trim();
+        bool wildcard = specific.Contains('*') || specific.Contains('?');
         foreach (string path in _paths)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -172,23 +275,9 @@ internal sealed partial class BrowseFolderIndex
             {
                 continue;
             }
-            count++;
-            if (first.Count < limit)
-            {
-                first.Enqueue(path, path);
-            }
-            else if (first.TryPeek(out _, out var last) && ComparePaths(path, last) < 0)
-            {
-                first.DequeueEnqueue(path, path);
-            }
+            yield return path;
         }
         cancellation.ThrowIfCancellationRequested();
-        var matches = new string[first.Count];
-        for (int i = matches.Length - 1; i >= 0; i--)
-        {
-            matches[i] = first.Dequeue();
-        }
-        return new BrowseFolderMatches(matches, count);
     }
 
     private static bool MatchesAnyWord(ReadOnlySpan<char> name, string[] words)

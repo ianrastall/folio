@@ -1,5 +1,11 @@
 # Validation
 
+## 0.20.0 (3 December 2026) — Browse copy groups
+
+- The release build passed 108 Rust tests and 45 C# binding checks. The copy checks cover different file formats, labeled scans, separate editions and volumes, ordinary filters, and hidden cards.
+- In a temporary watched folder with seven files, **Multiple copies only** showed three pairs and excluded a singleton volume. The mouse wheel over the group selector advanced from group 1 to 2. **Next** opened group 3 and became disabled there. Moving one file out of the last group removed that group and selected the remaining second pair without a manual refresh.
+- The installer upgraded Folio 0.19.0 to 0.20.0. The settings and library checksums matched across installation. Launching from the Start Menu shortcut reopened the active book in 0.20.0.
+
 ## 0.19.0 (3 December 2026) — Watched folders and D&D catalog
 
 - The release build passed 108 Rust tests and 43 C# binding checks. The latter cover overlapping watched roots, an unavailable root, and combining an edition filter with the usual Browse filters.

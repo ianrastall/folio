@@ -106,6 +106,32 @@ void CheckFolderSearch(FolioCore core)
         "catalog metadata and edition filters combine over watched folders while ambiguous works remain unclassified");
 }
 
+void CheckCopyGroups(FolioCore core)
+{
+    var folder = Directory.CreateDirectory(Path.Combine(data, "copy-groups")).FullName;
+    string[] filenames =
+    [
+        "A Tale.epub", "A_Tale [OCR].pdf", "A Tale - Copy (2).pdf", "A Tale II.pdf", "A Tale (1997).pdf",
+        "D&D 5e - Dungeon Master Guide 2024.pdf", "Dungeon Master's Guide (5.5e) [600 dpi].epub",
+        "D&D 5e - Dungeon Master Guide 2014.pdf", "Solo Guide.pdf",
+    ];
+    foreach (string file in filenames)
+    {
+        File.WriteAllText(Path.Combine(folder, file), "");
+    }
+    var supported = new HashSet<string>([".pdf", ".epub"], StringComparer.OrdinalIgnoreCase);
+    var index = BrowseFolderIndex.Scan(folder, true, supported, CancellationToken.None);
+    index.MatchCatalog(core, CancellationToken.None);
+    var groups = index.FindCopyGroups(new(null, "", ""), CancellationToken.None);
+    Check(groups.Count == 2 && groups[0].Title == "A Tale" && groups[0].Paths.Count == 3
+        && groups[1].Paths.Count == 2 && groups[1].Title == "Dungeon Master's Guide · 5e (2024)",
+        "copy groups pair different formats, use catalog editions, and skip singleton volumes and years");
+    var hidden = new HashSet<string>([Path.Combine(folder, "A_Tale [OCR].pdf")], StringComparer.OrdinalIgnoreCase);
+    Check(index.FindCopyGroups(new(".pdf", "", ""), CancellationToken.None).Single().Paths.Count == 2
+        && index.FindCopyGroups(new(".pdf", "", "", null), CancellationToken.None, hidden).Count == 0,
+        "file type filters and hidden cards apply before deciding whether there are multiple copies");
+}
+
 try
 {
     using var core = FolioCore.Create(data, Path.Combine(AppContext.BaseDirectory, "pdfium.dll"));
@@ -240,6 +266,7 @@ try
     Task.WaitAll([.. work]);
     Check(true, "concurrent calls complete");
     CheckFolderSearch(core);
+    CheckCopyGroups(core);
     Console.WriteLine($"Binding check passed: {checks} checks.");
     return 0;
 }

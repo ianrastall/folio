@@ -33,7 +33,7 @@
             </ComboBox>
             <CheckBox x:Name="LinkedBox" Content="Move together" IsChecked="True" Checked="OnLinkChanged" Unchecked="OnLinkChanged" />
             <Button x:Name="RerollButton" Content="Other random pages" Click="OnReroll" Visibility="Collapsed" />
-            <Button Content="Add books…" Click="OnAdd" />
+            <Button x:Name="AddBooksButton" Content="Add books…" Click="OnAdd" />
         </StackPanel>
 
         <Grid x:Name="FolderSearch" Grid.Row="1" ColumnSpacing="8" RowSpacing="8" Padding="16,8"
@@ -68,8 +68,32 @@
             <TextBox x:Name="SpecificBox" Grid.Row="1" Grid.Column="2" Header="Specific string"
                      PlaceholderText="Exact phrase or pattern with * or ?" KeyDown="OnFilterKeyDown" />
             <Button Grid.Row="1" Grid.Column="3" Content="Search" Click="OnSearch" VerticalAlignment="Bottom" />
-            <ComboBox x:Name="CatalogBox" Grid.Row="2" Grid.ColumnSpan="4" Header="D&amp;D catalog"
-                      MinWidth="180" Visibility="Collapsed" SelectionChanged="OnCatalogChanged" />
+            <Grid Grid.Row="2" Grid.ColumnSpan="4" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="CatalogBox" Header="D&amp;D catalog"
+                          MinWidth="180" Visibility="Collapsed" SelectionChanged="OnCatalogChanged" />
+                <CheckBox x:Name="MultipleCopiesBox" Grid.Column="1" Content="Multiple copies only" VerticalAlignment="Bottom"
+                          Checked="OnCopyModeChanged" Unchecked="OnCopyModeChanged"
+                          ToolTipService.ToolTip="Show groups of likely copies based on the filenames and D&amp;D catalog." />
+                <Grid x:Name="CopyNavigation" Grid.Column="2" ColumnSpacing="8" VerticalAlignment="Bottom"
+                      Background="Transparent" Visibility="Collapsed" PointerWheelChanged="OnCopyWheel">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="PreviousCopyGroup" Content="Previous" Click="OnPreviousCopyGroup"
+                            AutomationProperties.Name="Previous copy group" />
+                    <ComboBox x:Name="CopyGroupBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                              AutomationProperties.Name="Copy group" SelectionChanged="OnCopyGroupSelected" />
+                    <Button x:Name="NextCopyGroup" Grid.Column="2" Content="Next" Click="OnNextCopyGroup"
+                            AutomationProperties.Name="Next copy group" />
+                </Grid>
+            </Grid>
         </Grid>
 
         <InfoBar x:Name="FileNotice" Grid.Row="2" IsOpen="False" IsClosable="True" Margin="16,0" />
