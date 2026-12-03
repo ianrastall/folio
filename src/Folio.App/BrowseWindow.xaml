@@ -42,15 +42,30 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="150" />
+                <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock x:Name="FolderText" Grid.ColumnSpan="3" TextWrapping="Wrap" Style="{StaticResource JupiterCaptionTextStyle}" />
-            <TextBox x:Name="PatternBox" Grid.Row="1" PlaceholderText="File name (* and ? allowed)"
-                     AutomationProperties.Name="File name pattern" KeyDown="OnPatternKeyDown" />
-            <Button Grid.Row="1" Grid.Column="1" Content="Search" Click="OnSearch" />
-            <Button Grid.Row="1" Grid.Column="2" Content="Change folder…" Click="OnChangeFolder" />
+            <Grid Grid.ColumnSpan="4" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="FolderText" TextWrapping="Wrap" VerticalAlignment="Center" Style="{StaticResource JupiterCaptionTextStyle}" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                    <CheckBox x:Name="SubfoldersBox" Content="Include subfolders" IsChecked="True"
+                              Checked="OnScopeChanged" Unchecked="OnScopeChanged" />
+                    <Button Content="Refresh" Click="OnRefreshFolder" ToolTipService.ToolTip="Scan for files added or removed since opening this folder" />
+                    <Button Content="Change folder…" Click="OnChangeFolder" />
+                </StackPanel>
+            </Grid>
+            <ComboBox x:Name="FileTypeBox" Grid.Row="1" Header="File type" HorizontalAlignment="Stretch" IsEnabled="False" />
+            <TextBox x:Name="WordsBox" Grid.Row="1" Grid.Column="1" Header="Any of these words"
+                     PlaceholderText="Separate words with spaces" KeyDown="OnFilterKeyDown" />
+            <TextBox x:Name="SpecificBox" Grid.Row="1" Grid.Column="2" Header="Specific string"
+                     PlaceholderText="Exact phrase or pattern with * or ?" KeyDown="OnFilterKeyDown" />
+            <Button Grid.Row="1" Grid.Column="3" Content="Search" Click="OnSearch" VerticalAlignment="Bottom" />
         </Grid>
 
         <GridView x:Name="Cards" Grid.Row="2" Padding="16,16,0,0" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnCardClick"

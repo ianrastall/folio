@@ -3,6 +3,7 @@
 // (written by `folio fixtures <folder>`). Exits non-zero on the first failure.
 using Jupiter.Folio.Interop;
 using Jupiter.Folio.Interop.Messages;
+using Jupiter.Folio.App;
 
 if (args.Length != 1)
 {
@@ -19,6 +20,48 @@ void Check(bool condition, string what)
     if (!condition)
     {
         throw new InvalidOperationException($"Failed: {what}");
+    }
+}
+
+void CheckFolderSearch()
+{
+    string folder = Path.Combine(data, "browse");
+    string child = Path.Combine(folder, "Shelves");
+    string grandchild = Path.Combine(child, "Archive");
+    Directory.CreateDirectory(grandchild);
+    foreach (string file in new[]
+    {
+        "Dragon Guide 2.PDF", "Dragon Guide 10.pdf", "Ocean Tales.EPUB", "ignored.png",
+        Path.Combine(child, "Dragon Guide 3.epub"), Path.Combine(child, "Spell Guide 4.pdf"),
+        Path.Combine(grandchild, "Dragon Quiet Guide.txt"),
+    })
+    {
+        File.WriteAllText(Path.Combine(folder, file), "");
+    }
+    var supported = new HashSet<string>([".pdf", ".epub", ".txt"], StringComparer.OrdinalIgnoreCase);
+    var shallow = BrowseFolderIndex.Scan(folder, false, supported, CancellationToken.None);
+    var recursive = BrowseFolderIndex.Scan(folder, true, supported, CancellationToken.None);
+    Check(shallow.Count == 3 && shallow.Extensions.SequenceEqual([".epub", ".pdf"]), "a folder-only scan discovers the available readable types");
+    Check(recursive.Count == 6 && recursive.Extensions.SequenceEqual([".epub", ".pdf", ".txt"]), "a recursive scan discovers files and types in nested folders");
+    var combined = recursive.Find(new(".PDF", "missing SPELL dragon", "guide"), 10, CancellationToken.None);
+    Check(combined.Count == 3 && combined.Paths.Any(p => p.EndsWith("Spell Guide 4.pdf")), "extension, any word and the specific string combine case-insensitively");
+    var phrase = recursive.Find(new(null, "", "Dragon Guide"), 10, CancellationToken.None);
+    Check(phrase.Count == 3 && phrase.Paths.All(p => !p.EndsWith(".txt")), "a specific string is matched as a contiguous phrase");
+    var wildcard = recursive.Find(new(".pdf", "", "*GUIDE ?.PDF"), 10, CancellationToken.None);
+    Check(wildcard.Count == 2 && wildcard.Paths.All(p => !p.EndsWith("10.pdf")), "wildcards still match a full filename");
+    var limited = shallow.Find(new(".pdf", "", ""), 1, CancellationToken.None);
+    Check(limited.Count == 2 && Path.GetFileName(limited.Paths.Single()) == "Dragon Guide 2.PDF", "the result cap preserves natural order and the full count");
+    File.WriteAllText(Path.Combine(grandchild, "Later.txt"), "");
+    Check(recursive.Find(new(".txt", "", ""), 10, CancellationToken.None).Count == 1
+        && BrowseFolderIndex.Scan(folder, true, supported, CancellationToken.None).Count == 7, "filters reuse the listing and a new scan sees added files");
+    try
+    {
+        BrowseFolderIndex.Scan(folder, true, supported, new CancellationToken(canceled: true));
+        Check(false, "canceled folder scans stop");
+    }
+    catch (OperationCanceledException)
+    {
+        Check(true, "canceled folder scans stop");
     }
 }
 
@@ -155,6 +198,7 @@ try
     }));
     Task.WaitAll([.. work]);
     Check(true, "concurrent calls complete");
+    CheckFolderSearch();
     Console.WriteLine($"Binding check passed: {checks} checks.");
     return 0;
 }

@@ -1,5 +1,11 @@
 # Validation
 
+## 0.18.1 (2 December 2026): recursive Browse search
+
+- The release checks passed 104 core tests, 3 ABI tests and 36 managed checks. Eight new managed checks cover folder-only and recursive discovery, the intersection of the three filters, contiguous text and wildcard matching, natural order with a capped result list, refresh, and cancellation.
+- In Browse, a scratch tree contained five readable files across three folder levels. The file type list showed `.epub`, `.pdf`, and `.txt`. Combining `.pdf`, `spEll missing`, and `*guide ?.PDF` returned the one matching PDF in a subfolder.
+- After adding a second matching PDF and a junction back to the root in the deepest folder, Refresh returned two distinct matches. Clearing Include subfolders returned zero matches using the same filters.
+
 ## 0.18.0 (2 December 2026)
 
 - Release checks ran 104 core tests, 3 ABI tests and 28 managed binding checks. The new checks cover EPUB facts, PDF classification and text bounds, region pixels against the whole-page render, native-pixel cropping, and invalid region rejection.

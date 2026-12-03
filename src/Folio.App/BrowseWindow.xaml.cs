@@ -1,9 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
-using System.IO.Enumeration;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Jupiter.Folio.Interop;
 using Jupiter.Folio.Interop.Messages;
@@ -84,6 +82,7 @@ public sealed partial class BrowseWindow : Window
     public const int MaxBooks = 300;
     private const double SnapshotSize = 600;
     private const double PointsToDips = 96.0 / 72.0;
+    private const string AllFileTypes = "All file types";
     private static readonly string[] ZoomSteps = ["1", "1.5", "2", "3", "4"];
 
     private readonly MainWindow _main;
@@ -92,7 +91,11 @@ public sealed partial class BrowseWindow : Window
     private readonly Dictionary<FrameworkElement, BrowseCard> _visible = [];
     private string _description = "";
     private string? _folder;
-    private int _sampleGeneration, _searchGeneration;
+    private BrowseFolderIndex? _folderIndex;
+    private CancellationTokenSource? _folderScan, _folderSearch;
+    private bool _hasSearchedFolder;
+    private int? _folderMatchCount;
+    private int _sampleGeneration;
     private long _drawOrder;
     private bool _closed, _ready, _working, _updatingZoom;
     private Point? _linkedCenter;
@@ -115,6 +118,7 @@ public sealed partial class BrowseWindow : Window
         Closed += (_, _) =>
         {
             _closed = true;
+            CancelFolderWork();
             if (_xamlRoot is not null)
             {
                 _xamlRoot.Changed -= OnXamlRootChanged;
@@ -148,7 +152,7 @@ public sealed partial class BrowseWindow : Window
             _ready = true;
             if (_folder is not null)
             {
-                PatternBox.Focus(FocusState.Programmatic);
+                SpecificBox.Focus(FocusState.Programmatic);
             }
             QueueWork();
         };
@@ -168,7 +172,7 @@ public sealed partial class BrowseWindow : Window
 
     public void Show(IEnumerable<string> paths, string description)
     {
-        _searchGeneration++;
+        CancelFolderWork();
         _folder = null;
         FolderSearch.Visibility = Visibility.Collapsed;
         ReplaceBooks(paths, description);
@@ -176,21 +180,25 @@ public sealed partial class BrowseWindow : Window
 
     internal void ShowFolder(string folder)
     {
-        _searchGeneration++;
         _folder = folder;
+        _hasSearchedFolder = false;
         FolderSearch.Visibility = Visibility.Visible;
         FolderText.Text = folder;
-        ReplaceBooks([], "Enter a file name or pattern.");
+        FileTypeBox.ItemsSource = new[] { AllFileTypes };
+        FileTypeBox.SelectedIndex = 0;
+        ReplaceBooks([], "");
         if (_ready)
         {
-            PatternBox.Focus(FocusState.Programmatic);
-            PatternBox.SelectAll();
+            SpecificBox.Focus(FocusState.Programmatic);
+            SpecificBox.SelectAll();
         }
+        _ = ScanFolderAsync();
     }
 
-    private void ReplaceBooks(IEnumerable<string> paths, string description)
+    private void ReplaceBooks(IEnumerable<string> paths, string description, int? folderMatchCount = null)
     {
         _description = description;
+        _folderMatchCount = folderMatchCount;
         _sampleGeneration++;
         _visible.Clear();
         _cards.Clear();
@@ -204,7 +212,7 @@ public sealed partial class BrowseWindow : Window
     {
         var known = new HashSet<string>(_cards.Select(c => c.Path), StringComparer.OrdinalIgnoreCase);
         var added = paths.Where(known.Add).ToList();
-        added.Sort(StrCmpLogicalW);
+        added.Sort(BrowseFolderIndex.ComparePaths);
         foreach (string path in added.Take(Math.Max(0, MaxBooks - _cards.Count)))
         {
             _cards.Add(new BrowseCard(path));
@@ -220,8 +228,9 @@ public sealed partial class BrowseWindow : Window
             StatusText.Text = _description;
             return;
         }
-        string count = _cards.Count == 1 ? "1 book" : $"{_cards.Count} books";
-        string limit = _cards.Count >= MaxBooks ? $" (up to {MaxBooks} shown)" : "";
+        string count = _folderMatchCount > MaxBooks ? $"{_cards.Count:N0} of {_folderMatchCount:N0} matching books"
+            : _cards.Count == 1 ? "1 book" : $"{_cards.Count} books";
+        string limit = _folderMatchCount is null && _cards.Count >= MaxBooks ? $" (up to {MaxBooks} shown)" : "";
         StatusText.Text = $"{count}{limit} · {_description}";
     }
 
@@ -711,7 +720,7 @@ public sealed partial class BrowseWindow : Window
 
     private async void OnSearch(object sender, RoutedEventArgs e) => await SearchFolderAsync();
 
-    private async void OnPatternKeyDown(object sender, KeyRoutedEventArgs e)
+    private async void OnFilterKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Enter)
         {
@@ -720,44 +729,140 @@ public sealed partial class BrowseWindow : Window
         }
     }
 
-    private async Task SearchFolderAsync()
+    private async void OnScopeChanged(object sender, RoutedEventArgs e)
+    {
+        if (_folder is not null)
+        {
+            ReplaceBooks([], "");
+            await ScanFolderAsync();
+        }
+    }
+
+    private async void OnRefreshFolder(object sender, RoutedEventArgs e) => await ScanFolderAsync();
+
+    private string? SelectedExtension =>
+        FileTypeBox.SelectedItem is string type && type != AllFileTypes ? type : null;
+
+    private string FolderScope => SubfoldersBox.IsChecked == true ? "Folder and subfolders" : "Selected folder only";
+
+    private static string UnreadableFolders(BrowseFolderIndex index) => index.UnreadableFolders switch
+    {
+        0 => "",
+        1 => " · 1 subfolder could not be read",
+        _ => $" · {index.UnreadableFolders:N0} subfolders could not be read",
+    };
+
+    private void CancelFolderWork()
+    {
+        _folderScan?.Cancel();
+        _folderSearch?.Cancel();
+        _folderScan = _folderSearch = null;
+        _folderIndex = null;
+    }
+
+    private async Task ScanFolderAsync()
     {
         if (_folder is not { } folder)
         {
             return;
         }
-        int generation = ++_searchGeneration;
-        string pattern = PatternBox.Text.Trim();
-        if (pattern.Length == 0)
-        {
-            StatusText.Text = "Enter a file name or pattern.";
-            PatternBox.Focus(FocusState.Programmatic);
-            return;
-        }
-        StatusText.Text = "Searching…";
+        CancelFolderWork();
+        using var scan = new CancellationTokenSource();
+        _folderScan = scan;
+        bool recursive = SubfoldersBox.IsChecked == true;
+        string? extension = SelectedExtension;
         var extensions = _main.ReadableExtensions();
+        FileTypeBox.IsEnabled = false;
+        StatusText.Text = recursive ? "Scanning folder and subfolders…" : "Scanning folder…";
         try
         {
-            bool wildcard = pattern.Contains('*') || pattern.Contains('?');
-            var paths = await Task.Run(() => Directory.EnumerateFiles(folder).Where(path =>
-                extensions.Contains(Path.GetExtension(path)) && (wildcard
-                    ? FileSystemName.MatchesSimpleExpression(pattern, Path.GetFileName(path), ignoreCase: true)
-                    : Path.GetFileName(path).Contains(pattern, StringComparison.OrdinalIgnoreCase))).ToList());
-            if (!_closed && generation == _searchGeneration)
+            var index = await Task.Run(() => BrowseFolderIndex.Scan(folder, recursive, extensions, scan.Token));
+            if (_folderScan != scan)
             {
-                ReplaceBooks(paths, paths.Count == 0 ? "No books match this file name or pattern." : $"Matches for {pattern}");
+                return;
             }
+            _folderIndex = index;
+            string[] fileTypes = [AllFileTypes, .. index.Extensions];
+            int selectedType = extension is null ? 0 : Array.IndexOf(fileTypes, extension);
+            FileTypeBox.ItemsSource = fileTypes;
+            FileTypeBox.SelectedIndex = Math.Max(0, selectedType);
+            FileTypeBox.IsEnabled = index.Extensions.Count > 0;
+            if (selectedType < 0)
+            {
+                ReplaceBooks([], $"No {extension} files found. Choose another file type{UnreadableFolders(index)}");
+            }
+            else if (_hasSearchedFolder)
+            {
+                await SearchFolderAsync();
+            }
+            else
+            {
+                string count = index.Count == 1 ? "1 readable book" : $"{index.Count:N0} readable books";
+                StatusText.Text = $"{count} · {FolderScope}{UnreadableFolders(index)}";
+            }
+        }
+        catch (OperationCanceledException) when (scan.IsCancellationRequested)
+        {
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            if (!_closed && generation == _searchGeneration)
+            if (_folderScan == scan)
             {
                 ReplaceBooks([], "The folder could not be searched.");
                 AppLog.Write($"Browse could not search {folder}: {e.Message}");
             }
         }
+        finally
+        {
+            if (_folderScan == scan)
+            {
+                _folderScan = null;
+            }
+        }
     }
 
-    [LibraryImport("shlwapi.dll", StringMarshalling = StringMarshalling.Utf16)]
-    private static partial int StrCmpLogicalW(string a, string b);
+    private async Task SearchFolderAsync()
+    {
+        if (_folder is null)
+        {
+            return;
+        }
+        _hasSearchedFolder = true;
+        if (_folderIndex is not { } index)
+        {
+            if (_folderScan is null)
+            {
+                await ScanFolderAsync();
+            }
+            else
+            {
+                StatusText.Text = "Scanning folders… Search will run when ready.";
+            }
+            return;
+        }
+        _folderSearch?.Cancel();
+        using var search = new CancellationTokenSource();
+        _folderSearch = search;
+        var filter = new BrowseFolderFilter(SelectedExtension, WordsBox.Text, SpecificBox.Text);
+        StatusText.Text = "Searching filenames…";
+        try
+        {
+            var matches = await Task.Run(() => index.Find(filter, MaxBooks, search.Token));
+            if (_folderSearch == search)
+            {
+                string description = matches.Count == 0 ? "No matching books" : FolderScope;
+                ReplaceBooks(matches.Paths, description + UnreadableFolders(index), matches.Count);
+            }
+        }
+        catch (OperationCanceledException) when (search.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (_folderSearch == search)
+            {
+                _folderSearch = null;
+            }
+        }
+    }
 }

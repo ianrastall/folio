@@ -36,7 +36,7 @@
 
 ## Windows
 
-**Title bar (section 6, region 1).** The main window's title is `Book title (Format) - Folio 0.18.0`. Ian asked for the file format and Folio version in the title. Browse's title is `Browse - Folio 0.18.0`. The status bar also starts with the format.
+**Title bar (section 6, region 1).** The main window's title is `Book title (Format) - Folio 0.18.1`. Ian asked for the file format and Folio version in the title. Browse's title is `Browse - Folio 0.18.1`. The status bar also starts with the format.
 
 **Browse window size.** Browse opens at 1600 × 1000 within the display's work area. The extra width accommodates two 600 × 600 snapshots side by side.
 
