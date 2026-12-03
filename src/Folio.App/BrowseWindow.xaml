@@ -105,6 +105,7 @@
                 <DataTemplate x:DataType="local:BrowseCard">
                     <Grid Width="600" RowSpacing="8" Margin="0,0,12,12"
                           Loaded="OnCardLoaded" Unloaded="OnCardUnloaded" EffectiveViewportChanged="OnCardViewportChanged"
+                          DataContextChanged="OnCardDataContextChanged"
                           AutomationProperties.Name="{x:Bind Name}">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="600" />
@@ -123,6 +124,8 @@
                             <ProgressRing IsActive="{x:Bind Loading, Mode=OneWay}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             <TextBlock Text="{x:Bind Problem, Mode=OneWay}" Style="{StaticResource JupiterCaptionTextStyle}" TextWrapping="Wrap"
                                        Padding="16" VerticalAlignment="Center" TextAlignment="Center" />
+                            <Button Content="Retry preview" Click="OnRetryPreview" Visibility="{x:Bind RetryVisibility, Mode=OneWay}"
+                                    HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,16" />
                             <Border BorderBrush="{ThemeResource JupiterSeparatorBrush}" BorderThickness="1" IsHitTestVisible="False" />
                         </Grid>
                         <Grid Grid.Row="1" ColumnSpacing="8">
@@ -161,7 +164,8 @@
                                 </Button>
                             </StackPanel>
                         </Grid>
-                        <ItemsControl Grid.Row="2" ItemsSource="{x:Bind Facts, Mode=OneWay}">
+                        <StackPanel Grid.Row="2" Spacing="8">
+                          <ItemsControl ItemsSource="{x:Bind Facts, Mode=OneWay}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="local:BrowseFact">
                                     <Grid ColumnSpacing="12" Margin="0,0,0,4">
@@ -174,7 +178,10 @@
                                     </Grid>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                          </ItemsControl>
+                          <Button Content="Book details" Click="OnBookDetails" Visibility="{x:Bind DetailsVisibility, Mode=OneWay}"
+                                  IsEnabled="{x:Bind CanChangeFile, Mode=OneWay}" HorizontalAlignment="Left" />
+                        </StackPanel>
                     </Grid>
                 </DataTemplate>
             </GridView.ItemTemplate>

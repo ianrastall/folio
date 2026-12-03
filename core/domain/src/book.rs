@@ -87,6 +87,10 @@ pub trait Pages: Send + Sync {
         })
     }
 
+    fn inspect_sample(&self, page: u32, file_size: Option<u64>) -> Result<Inspection> {
+        self.inspect(page, file_size)
+    }
+
     fn render_region(&self, page: u32, region: Region) -> Result<Vec<u8>> {
         // Fallback for a renderer that takes the whole page, within its bitmap budget.
         let (w, h) = region.full_size();

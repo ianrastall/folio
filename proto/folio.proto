@@ -65,6 +65,7 @@ message CatalogMatches {
 message InspectBook {
   uint64 book_id = 1;
   uint32 page = 2;
+  bool sample_only = 3;
 }
 
 message BookFact {

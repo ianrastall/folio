@@ -64,7 +64,7 @@ fn kind(text: &TextLayer<'_>, scan: &Option<Scan>) -> usize {
 }
 
 impl PdfEngine {
-    pub(crate) fn inspect(&self, id: u64, page: u32, file_size: Option<u64>) -> Result<Inspection> {
+    pub(crate) fn inspect(&self, id: u64, page: u32, file_size: Option<u64>, whole_book: bool) -> Result<Inspection> {
         let document =
             self.documents.get(&id).ok_or_else(|| Error::new(ErrorKind::InvalidArgument, "That PDF is not open."))?;
         let text = self.text_layer(id, page)?;
@@ -80,31 +80,8 @@ impl PdfEngine {
             facts.push(Fact::new("Scan compression", &scan.compression));
         }
 
-        let mut counts = [0; KINDS.len()];
-        let mut resolutions = Vec::new();
-        let samples = document.page_count.min(20);
-        for i in 0..samples {
-            let index = (u64::from(i) * u64::from(document.page_count - 1) / u64::from((samples - 1).max(1))) as u32;
-            if index == page {
-                counts[kind(&text, &scan)] += 1;
-                resolutions.extend(scan.as_ref().filter(|s| s.dpi > 0).map(|s| s.dpi));
-            } else if let Ok(other) = self.text_layer(id, index) {
-                let other_scan = other.scan();
-                counts[kind(&other, &other_scan)] += 1;
-                resolutions.extend(other_scan.filter(|s| s.dpi > 0).map(|s| s.dpi));
-            }
-        }
-        let summary = SUMMARY_KINDS
-            .iter()
-            .zip(counts)
-            .filter(|(_, n)| *n > 0)
-            .map(|(kind, n)| format!("{n} {kind}"))
-            .collect::<Vec<_>>()
-            .join(" · ");
-        facts.push(Fact::new(format!("{} pages checked", counts.iter().sum::<u32>()).as_str(), summary));
-        if let (Some(low), Some(high)) = (resolutions.iter().min(), resolutions.iter().max()) {
-            let dpi = if low == high { format!("{low} dpi") } else { format!("{low}–{high} dpi") };
-            facts.push(Fact::new("Sampled scan resolution", dpi));
+        if whole_book {
+            facts.extend(self.sample_document(id, document.page_count, page, &text, &scan));
         }
         for tag in ["Producer", "Creator"] {
             let value = self.meta(document.handle, tag);
@@ -130,6 +107,43 @@ impl PdfEngine {
             native_size: scan.map(|s| s.native).filter(|&(w, h)| w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0),
             center: center(text.rects(0, text.char_count())),
         })
+    }
+
+    fn sample_document(
+        &self,
+        id: u64,
+        page_count: u32,
+        page: u32,
+        text: &TextLayer<'_>,
+        scan: &Option<Scan>,
+    ) -> Vec<Fact> {
+        let mut counts = [0; KINDS.len()];
+        let mut resolutions = Vec::new();
+        let samples = page_count.min(20);
+        for i in 0..samples {
+            let index = (u64::from(i) * u64::from(page_count - 1) / u64::from((samples - 1).max(1))) as u32;
+            if index == page {
+                counts[kind(text, scan)] += 1;
+                resolutions.extend(scan.as_ref().filter(|s| s.dpi > 0).map(|s| s.dpi));
+            } else if let Ok(other) = self.text_layer(id, index) {
+                let other_scan = other.scan();
+                counts[kind(&other, &other_scan)] += 1;
+                resolutions.extend(other_scan.filter(|s| s.dpi > 0).map(|s| s.dpi));
+            }
+        }
+        let summary = SUMMARY_KINDS
+            .iter()
+            .zip(counts)
+            .filter(|(_, n)| *n > 0)
+            .map(|(kind, n)| format!("{n} {kind}"))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let mut facts = vec![Fact::new(format!("{} pages checked", counts.iter().sum::<u32>()).as_str(), summary)];
+        if let (Some(low), Some(high)) = (resolutions.iter().min(), resolutions.iter().max()) {
+            let dpi = if low == high { format!("{low} dpi") } else { format!("{low}–{high} dpi") };
+            facts.push(Fact::new("Sampled scan resolution", dpi));
+        }
+        facts
     }
 }
 

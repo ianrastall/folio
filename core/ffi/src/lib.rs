@@ -174,7 +174,11 @@ pub fn dispatch(core: &Core, req: messages::Request) -> messages::Response {
             Ok((index, text)) => ok(response::Result::Sample(messages::Sample { index, text })),
             Err(e) => domain_error(id, &e),
         },
-        Some(C::InspectBook(i)) => match core.inspect_book(i.book_id, i.page) {
+        Some(C::InspectBook(i)) => match if i.sample_only {
+            core.inspect_book_sample(i.book_id, i.page)
+        } else {
+            core.inspect_book(i.book_id, i.page)
+        } {
             Ok(inspection) => {
                 let (native_width, native_height) = inspection.native_size.unwrap_or_default();
                 ok(response::Result::Inspection(messages::BookFacts {

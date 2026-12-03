@@ -171,6 +171,9 @@ try
     var epubFacts = core.InspectBook(preview.BookId, 0);
     Check(epubFacts.Facts.Any(f => f.Label == "EPUB version" && f.Value == "3.0")
         && epubFacts.Facts.Any(f => f.Label == "Contents" && f.Value == "Yes"), "EPUB facts cross the binding");
+    var epubSample = core.InspectBook(preview.BookId, 0, sampleOnly: true);
+    Check(epubSample.Facts.Any(f => f.Label == "Sections") && !epubSample.Facts.Any(f => f.Label == "Words")
+        && epubFacts.Facts.Any(f => f.Label == "Words"), "initial EPUB inspection skips the whole-book word count");
     core.CloseBook(preview.BookId);
     core.SavePosition(epub.BookId, new Position { Index = 1, Fraction = 0.5, Progress = 0.6 });
     core.CloseBook(epub.BookId);
@@ -183,6 +186,11 @@ try
     var pdfFacts = core.InspectBook(pdf.BookId, 0);
     Check(pdfFacts.NativeWidth == 0 && pdfFacts.Center is { X: > 0 and < 1, Y: > 0 and < 1 }
         && pdfFacts.Facts.Any(f => f.Label == "Page kind" && f.Value == "Made digitally"), "PDF inspection returns facts and its text centre");
+    var pdfSample = core.InspectBook(pdf.BookId, 0, sampleOnly: true);
+    Check(pdfSample.Center?.Equals(pdfFacts.Center) == true && pdfSample.Facts.Any(f => f.Label == "Page kind")
+        && !pdfSample.Facts.Any(f => f.Label.EndsWith("pages checked"))
+        && pdfFacts.Facts.Any(f => f.Label == "3 pages checked"),
+        "initial PDF inspection keeps sample facts and geometry while whole-book inspection checks other pages");
     var whole = core.RenderPage(pdf.BookId, 0, 300, 400);
     var crop = core.RenderRegion(pdf.BookId, 0, 0.25f, 0.25f, 0.75f, 0.75f, 150, 200);
     // PDFium's antialiasing can differ for characters clipped by the bitmap edge.

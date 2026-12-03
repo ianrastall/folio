@@ -261,20 +261,30 @@ impl Core {
 
     /// Facts for the sampled page and its book, independent of the shell's display.
     pub fn inspect_book(&self, id: u64, page: u32) -> Result<Inspection> {
+        self.inspect(id, page, true)
+    }
+
+    /// Only the facts needed for a Browse preview, without work over the rest of the book.
+    pub fn inspect_book_sample(&self, id: u64, page: u32) -> Result<Inspection> {
+        self.inspect(id, page, false)
+    }
+
+    fn inspect(&self, id: u64, page: u32, whole_book: bool) -> Result<Inspection> {
         self.guarded(id, |book| match &book.content {
             Content::Reflowable(resources) => {
                 let mut facts = resources.facts();
                 facts.push(Fact::new("Sections", book.spine.len()));
-                let words = book.spine.iter().try_fold(0usize, |sum, path| {
-                    let markup = read_markup(resources.as_ref(), path)?;
-                    let text = textsearch::document_text(&markup);
-                    let count = text
-                        .split(|c| c.is_whitespace())
-                        .filter(|word| word.iter().any(|c| c.is_alphanumeric()))
-                        .count();
-                    Ok::<_, Error>(sum + count)
-                });
-                if let Ok(words) = words {
+                if whole_book
+                    && let Ok(words) = book.spine.iter().try_fold(0usize, |sum, path| {
+                        let markup = read_markup(resources.as_ref(), path)?;
+                        let text = textsearch::document_text(&markup);
+                        let count = text
+                            .split(|c| c.is_whitespace())
+                            .filter(|word| word.iter().any(|c| c.is_alphanumeric()))
+                            .count();
+                        Ok::<_, Error>(sum + count)
+                    })
+                {
                     facts.push(Fact::new("Words", words));
                 }
                 facts.push(Fact::new("Contents", if book.toc.is_empty() { "No" } else { "Yes" }));
@@ -285,7 +295,8 @@ impl Core {
                     return Err(missing_page(page));
                 }
                 let size = std::fs::metadata(&book.path).ok().map(|m| m.len());
-                let mut inspection = pages.inspect(page, size)?;
+                let mut inspection =
+                    if whole_book { pages.inspect(page, size)? } else { pages.inspect_sample(page, size)? };
                 if inspection.center.is_none()
                     && let Some(read) = self.ocr_read(book, page)
                 {

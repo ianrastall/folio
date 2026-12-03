@@ -76,8 +76,8 @@ public sealed class FolioCore : IDisposable
     public Sample SampleText(ulong bookId, uint from) =>
         Call(new Request { SampleText = new SampleText { BookId = bookId, From = from } }).Sample;
 
-    public BookFacts InspectBook(ulong bookId, uint page) =>
-        Call(new Request { InspectBook = new InspectBook { BookId = bookId, Page = page } }).Inspection;
+    public BookFacts InspectBook(ulong bookId, uint page, bool sampleOnly = false) =>
+        Call(new Request { InspectBook = new InspectBook { BookId = bookId, Page = page, SampleOnly = sampleOnly } }).Inspection;
 
     public IReadOnlyList<CatalogMatch> MatchCatalog(IEnumerable<string> paths)
     {

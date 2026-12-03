@@ -1,5 +1,12 @@
 # Validation
 
+## 0.20.1 (3 December 2026) — Browse preview loading
+
+- The release build passed 108 Rust tests and 47 managed binding checks. Sample-only PDF inspection returned the same sample geometry without the document summary. Sample-only EPUB inspection kept section facts and deferred the whole-book word count.
+- In a native timing of the three affected *Arcana Unleashed: Deadfall* PDFs at page 171, preparing all three crops took about 0.6–0.8 seconds through the old inspection path and 0.07 seconds through the new single-open sample path. This measures the rendering pipeline outside the UI.
+- In Browse, all three copies showed page previews at 400% alongside a deliberately damaged PDF. The damaged card offered **Retry preview**. After replacing the test fixture with a valid PDF at the same path, Retry displayed its page on the existing card.
+- The installer upgraded 0.20.0 to 0.20.1 and preserved the settings and library checksums. The Start Menu shortcut launched the installed 0.20.1.
+
 ## 0.20.0 (3 December 2026) — Browse copy groups
 
 - The release build passed 108 Rust tests and 45 C# binding checks. The copy checks cover different file formats, labeled scans, separate editions and volumes, ordinary filters, and hidden cards.

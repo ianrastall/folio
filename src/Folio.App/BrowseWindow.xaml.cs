@@ -38,7 +38,7 @@ public sealed partial class BrowseCard(string path) : INotifyPropertyChanged
     private ImageSource? _picture;
     private string _excerpt = "", _problem = "", _shown = "";
     private bool _loading = true;
-    private bool _best, _canChangeFile = true;
+    private bool _best, _canChangeFile = true, _previewFailed, _detailsAvailable;
     private string _catalogLabel = "";
     private double _pictureWidth, _pictureHeight;
     private Thickness _pictureMargin;
@@ -63,6 +63,26 @@ public sealed partial class BrowseCard(string path) : INotifyPropertyChanged
     public bool Loading { get => _loading; set => Set(ref _loading, value); }
 
     public bool CanChangeFile { get => _canChangeFile; set => Set(ref _canChangeFile, value); }
+    public bool PreviewFailed
+    {
+        get => _previewFailed;
+        set
+        {
+            Set(ref _previewFailed, value);
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RetryVisibility)));
+        }
+    }
+    public bool DetailsAvailable
+    {
+        get => _detailsAvailable;
+        set
+        {
+            Set(ref _detailsAvailable, value);
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DetailsVisibility)));
+        }
+    }
+    public Visibility RetryVisibility => PreviewFailed ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility DetailsVisibility => DetailsAvailable ? Visibility.Visible : Visibility.Collapsed;
     public string CatalogLabel
     {
         get => _catalogLabel;
@@ -128,7 +148,7 @@ public sealed partial class BrowseWindow : Window
     private readonly MainWindow _main;
     private readonly FolioCore _core;
     private readonly ObservableCollection<BrowseCard> _cards = [];
-    private readonly Dictionary<FrameworkElement, BrowseCard> _visible = [];
+    private readonly HashSet<FrameworkElement> _visible = [];
     private readonly HashSet<string> _hiddenPaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _previewAccess = new(1);
     private string? _bestPath, _fileActionPath;
@@ -352,17 +372,27 @@ public sealed partial class BrowseWindow : Window
         Interlocked.Exchange(ref _watchDirty, 0);
     }
 
-    private void ReplaceBooks(IEnumerable<string> paths, string description, int? folderMatchCount = null)
+    private bool ReplaceBooks(IEnumerable<string> paths, string description, int? folderMatchCount = null, bool keepExisting = false)
     {
         _description = description;
         _folderMatchCount = folderMatchCount;
+        if (keepExisting && _cards.Select(card => card.Path).SequenceEqual(paths.Take(MaxBooks), StringComparer.OrdinalIgnoreCase))
+        {
+            foreach (var card in _cards)
+            {
+                card.CatalogLabel = CatalogLabel(card.Path);
+            }
+            ShowStatus();
+            QueueWork();
+            return false;
+        }
         _sampleGeneration++;
-        _visible.Clear();
         _cards.Clear();
         _linkedCenter = null;
         _active = null;
         UpdateZoomBox(CommonZoom);
         AddBooks(paths);
+        return true;
     }
 
     private void AddBooks(IEnumerable<string> paths, bool restoreHidden = false)
@@ -419,6 +449,15 @@ public sealed partial class BrowseWindow : Window
 
     private void OnCardUnloaded(object sender, RoutedEventArgs e) => Track((FrameworkElement)sender, false);
 
+    private void OnCardDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs e)
+    {
+        // A recycled tile can change books without moving in the viewport.
+        if (_visible.Contains(sender))
+        {
+            QueueWork();
+        }
+    }
+
     private void OnCardViewportChanged(FrameworkElement sender, EffectiveViewportChangedEventArgs e)
     {
         var view = e.EffectiveViewport;
@@ -430,120 +469,152 @@ public sealed partial class BrowseWindow : Window
 
     private void Track(FrameworkElement element, bool visible)
     {
-        var card = visible ? element.DataContext as BrowseCard : null;
-        if (_visible.TryGetValue(element, out var previous) && previous != card)
+        if (visible)
         {
-            _visible.Remove(element);
-            previous.Picture = null;
-            previous.DrawnFrame = -1;
-        }
-        if (card is not null)
-        {
-            _visible[element] = card;
+            _visible.Add(element);
             QueueWork();
         }
+        else
+        {
+            _visible.Remove(element);
+        }
     }
+
+    private bool IsVisible(BrowseCard card) => _visible.Any(tile => ReferenceEquals(tile.DataContext, card));
 
     private void QueueWork()
     {
         if (_ready && !_closed && !_working)
         {
-            _working = true;
-            DispatcherQueue.TryEnqueue(async () => await WorkAsync());
+            _working = DispatcherQueue.TryEnqueue(async () => await WorkAsync());
         }
     }
 
-    /// <summary>Only visible cards hold bitmaps. One worker processes the latest requested frame for each card.</summary>
+    /// <summary>Render visible cards before updating existing snapshots. One worker takes the latest requested frame.</summary>
     private async Task WorkAsync()
     {
         try
         {
             while (!_closed)
             {
-                var visible = _visible.Values.Where(c => c.CanChangeFile && _cards.Contains(c)).ToHashSet();
-                var card = _cards.FirstOrDefault(c => visible.Contains(c) && !c.Inspected)
+                var visible = _visible.Select(tile => tile.DataContext).OfType<BrowseCard>()
+                    .Where(c => c.CanChangeFile && _cards.Contains(c)).ToHashSet();
+                var card = _cards.FirstOrDefault(c => visible.Contains(c)
+                    && (!c.Inspected || (c.Page is not null && c.Picture is null && c.DrawnFrame != c.Frame)))
                     ?? visible.Where(c => c.Page is not null && c.DrawnFrame != c.Frame).MinBy(c => c.LastDraw);
+                // A small comparison can finish even if a virtualized tile has
+                // not reported its viewport yet. Large folders stay on demand.
+                if (card is null && _cards.Count <= 6)
+                {
+                    card = _cards.FirstOrDefault(c => c.CanChangeFile && !c.Inspected);
+                }
                 if (card is null)
                 {
                     return;
                 }
                 int generation = _sampleGeneration;
-                if (!card.Inspected)
-                {
-                    string sampleSetting = SampleSetting;
-                    var result = await PreviewAsync(() => Inspect(card.Path, sampleSetting));
-                    if (_closed || generation != _sampleGeneration || !_cards.Contains(card))
-                    {
-                        continue;
-                    }
-                    card.Facts = result.Facts;
-                    card.Shown = result.Shown;
-                    card.Excerpt = result.Text;
-                    card.Problem = result.Problem;
-                    card.Page = result.Page;
-                    card.Inspected = true;
-                    card.Loading = result.Page is not null;
-                    card.DrawnFrame = -1;
-                    if (result.Page is { } page)
-                    {
-                        card.Center = page.Center;
-                        if (page.Inspection.Center is not null && _linkedCenter is null)
-                        {
-                            _linkedCenter = page.Center;
-                            if (Linked)
-                            {
-                                RedrawAll();
-                            }
-                        }
-                    }
-                    continue;
-                }
-                var sampled = card.Page!;
+                string path = card.Path;
                 long frame = card.Frame;
-                string zoom = Linked ? CommonZoom : card.Zoom ?? CommonZoom;
-                double scale = _scale;
-                var center = Linked ? _linkedCenter ?? new Point(0.5, 0.5) : card.Center;
-                var plan = Plan(sampled, zoom, scale, center);
+                var pose = new PreviewPose(Linked ? CommonZoom : card.Zoom ?? CommonZoom, _scale,
+                    Linked ? _linkedCenter : card.Inspected ? card.Center : null);
                 try
                 {
-                    var image = await PreviewAsync(() => Draw(card.Path, sampled.Index, plan));
-                    if (_closed || generation != _sampleGeneration || !_visible.Values.Contains(card))
+                    if (!card.Inspected)
                     {
-                        continue;
+                        string sampleSetting = SampleSetting;
+                        var result = await PreviewAsync(() => Inspect(path, sampleSetting, pose));
+                        if (!CurrentPreview(card, path, generation))
+                        {
+                            continue;
+                        }
+                        card.Facts = result.Facts;
+                        card.Shown = result.Shown;
+                        card.Excerpt = result.Text;
+                        card.Problem = result.Problem;
+                        card.DetailsAvailable = result.HasDetails;
+                        card.Page = result.Page;
+                        card.Inspected = true;
+                        if (result.Page is { } page)
+                        {
+                            card.Center = page.Center;
+                            if (page.Inspection.Center is not null && _linkedCenter is null)
+                            {
+                                _linkedCenter = page.Center;
+                                if (Linked)
+                                {
+                                    foreach (var other in _cards.Where(other => other != card))
+                                    {
+                                        other.Frame++;
+                                    }
+                                }
+                            }
+                            ApplyPicture(card, page, result.Picture!.Value, pose);
+                        }
                     }
-                    var bitmap = new WriteableBitmap(image.Width, image.Height);
-                    using (var stream = bitmap.PixelBuffer.AsStream())
+                    else
                     {
-                        stream.Write(image.Pixels);
+                        var sampled = card.Page!;
+                        var picture = await PreviewAsync(() => WithPreview(path, book => Draw(book.BookId, sampled, pose)));
+                        if (!CurrentPreview(card, path, generation))
+                        {
+                            continue;
+                        }
+                        ApplyPicture(card, sampled, picture, pose);
                     }
-                    bitmap.Invalidate();
-                    card.PictureWidth = image.Width / scale;
-                    card.PictureHeight = image.Height / scale;
-                    card.PictureMargin = new Thickness(plan.X.Offset / scale, plan.Y.Offset / scale, 0, 0);
-                    card.Picture = bitmap;
-                    card.Problem = "";
-                    string zoomLabel = zoom == "native"
-                        ? sampled.HasNativePixels ? "Native pixels" : "100% (no native pixels)"
-                        : $"{ZoomFactor(zoom) * 100:0}%";
-                    card.Shown = $"Page {sampled.Index + 1} of {sampled.Count} · {zoomLabel}";
+                    card.PreviewFailed = false;
                 }
-                catch (FolioCoreException e)
+                catch (Exception e) when (IsPreviewError(e))
                 {
-                    if (_closed || generation != _sampleGeneration)
+                    if (!CurrentPreview(card, path, generation))
                     {
                         continue;
                     }
-                    card.Problem = e.Message;
-                    AppLog.Write($"Browse could not draw {card.Path}: {e.Message}");
+                    card.Problem = e is FolioCoreException ? e.Message : "The preview could not be displayed.";
+                    card.PreviewFailed = true;
+                    card.Inspected = true;
+                    AppLog.Write($"Browse could not preview {path}: {e.Message}");
                 }
                 card.Loading = false;
                 card.LastDraw = ++_drawOrder;
                 card.DrawnFrame = frame;
+                TrimOffscreenPictures();
             }
         }
         finally
         {
             _working = false;
+        }
+    }
+
+    private bool CurrentPreview(BrowseCard card, string path, int generation) =>
+        !_closed && generation == _sampleGeneration && card.CanChangeFile
+        && SamePath(card.Path, path) && _cards.Contains(card);
+
+    private static bool IsPreviewError(Exception e) => e is FolioCoreException or COMException or IOException
+        or UnauthorizedAccessException or ArgumentException or InvalidOperationException or OverflowException;
+
+    private void TrimOffscreenPictures()
+    {
+        // Keep recent frames around when scrolling back, with a pixel budget independent of display scaling.
+        const long budget = 24L * 1024 * 1024;
+        long bytes = 0;
+        foreach (var card in _cards.Where(c => c.Picture is not null && !IsVisible(c)).OrderByDescending(c => c.LastDraw))
+        {
+            var bitmap = (WriteableBitmap)card.Picture!;
+            long size = (long)bitmap.PixelWidth * bitmap.PixelHeight * 4;
+            if (bytes + size <= budget)
+            {
+                bytes += size;
+            }
+            else
+            {
+                card.Picture = null;
+                if (!card.PreviewFailed)
+                {
+                    card.DrawnFrame = -1;
+                    card.Loading = true;
+                }
+            }
         }
     }
 
@@ -560,9 +631,12 @@ public sealed partial class BrowseWindow : Window
         }
     }
 
-    private sealed record InspectionResult(IReadOnlyList<BrowseFact> Facts, string Shown, string Text, string Problem, BrowsePage? Page);
+    private readonly record struct PreviewPose(string Zoom, double Scale, Point? Center);
+    private readonly record struct PreviewPicture(RenderedPage Image, int Left, int Top);
+    private sealed record InspectionResult(IReadOnlyList<BrowseFact> Facts, string Shown, string Text, string Problem,
+        BrowsePage? Page, PreviewPicture? Picture, bool HasDetails);
 
-    private InspectionResult Inspect(string path, string sampleSetting)
+    private InspectionResult Inspect(string path, string sampleSetting, PreviewPose pose)
     {
         var facts = new List<BrowseFact> { new("Folder", Path.GetDirectoryName(path) ?? "") };
         try
@@ -577,39 +651,31 @@ public sealed partial class BrowseWindow : Window
         {
             AppLog.Write($"Browse could not read file details for {path}: {e.Message}");
         }
-        try
+        return WithPreview(path, book =>
         {
-            return WithPreview(path, book =>
+            facts.Add(new BrowseFact("Format", book.FormatName));
+            bool paged = book.Layout == BookLayout.Paged;
+            int count = paged ? book.Pages.Count : book.Spine.Count;
+            uint index = (uint)(sampleSetting switch
             {
-                facts.Add(new BrowseFact("Format", book.FormatName));
-                bool paged = book.Layout == BookLayout.Paged;
-                int count = paged ? book.Pages.Count : book.Spine.Count;
-                uint index = (uint)(sampleSetting switch
-                {
-                    "3" => Math.Min(2, Math.Max(0, count - 1)),
-                    "random" => Random.Shared.Next(Math.Max(1, count)),
-                    _ => Math.Min(9, Math.Max(0, count - 1)),
-                });
-                var inspection = _core.InspectBook(book.BookId, index);
-                if (paged)
-                {
-                    string shown = $"Page {index + 1} of {count}";
-                    facts.AddRange(inspection.Facts.Select(f => new BrowseFact(f.Label, f.Value)));
-                    var size = book.Pages[(int)index];
-                    return new InspectionResult(facts, shown, "", "", new BrowsePage(index, count, size.Width, size.Height, inspection));
-                }
-                var excerpt = _core.SampleText(book.BookId, index);
-                string section = $"Section {excerpt.Index + 1} of {count}";
-                facts.AddRange(inspection.Facts.Select(f => new BrowseFact(f.Label, f.Value)));
-                return new InspectionResult(facts, section, excerpt.Text,
-                    string.IsNullOrWhiteSpace(excerpt.Text) ? "This book has no text to show." : "", null);
+                "3" => Math.Min(2, Math.Max(0, count - 1)),
+                "random" => Random.Shared.Next(Math.Max(1, count)),
+                _ => Math.Min(9, Math.Max(0, count - 1)),
             });
-        }
-        catch (FolioCoreException e)
-        {
-            AppLog.Write($"Browse could not show {path}: {e.Message}");
-            return new InspectionResult(facts, "", "", e.Message, null);
-        }
+            var inspection = _core.InspectBook(book.BookId, index, sampleOnly: true);
+            facts.AddRange(inspection.Facts.Select(f => new BrowseFact(f.Label, f.Value)));
+            if (paged)
+            {
+                var size = book.Pages[(int)index];
+                var sampled = new BrowsePage(index, count, size.Width, size.Height, inspection);
+                var picture = Draw(book.BookId, sampled, pose);
+                return new InspectionResult(facts, "", "", "", sampled, picture, book.Format == BookFormat.Pdf);
+            }
+            var excerpt = _core.SampleText(book.BookId, index);
+            string section = $"Section {excerpt.Index + 1} of {count}";
+            return new InspectionResult(facts, section, excerpt.Text,
+                string.IsNullOrWhiteSpace(excerpt.Text) ? "This book has no text to show." : "", null, null, true);
+        });
     }
 
     private T WithPreview<T>(string path, Func<BookInfo, T> use)
@@ -664,9 +730,33 @@ public sealed partial class BrowseWindow : Window
         return (CropAxis(center.X, w, side), CropAxis(center.Y, h, side));
     }
 
-    private RenderedPage Draw(string path, uint page, (Axis X, Axis Y) region) =>
-        WithPreview(path, book => _core.RenderRegion(book.BookId, page,
-            region.X.Start, region.Y.Start, region.X.End, region.Y.End, region.X.Length, region.Y.Length));
+    private PreviewPicture Draw(ulong bookId, BrowsePage page, PreviewPose pose)
+    {
+        var region = Plan(page, pose.Zoom, pose.Scale, pose.Center ?? page.Center);
+        var image = _core.RenderRegion(bookId, page.Index,
+            region.X.Start, region.Y.Start, region.X.End, region.Y.End, region.X.Length, region.Y.Length);
+        return new PreviewPicture(image, region.X.Offset, region.Y.Offset);
+    }
+
+    private static void ApplyPicture(BrowseCard card, BrowsePage sampled, PreviewPicture picture, PreviewPose pose)
+    {
+        var image = picture.Image;
+        var bitmap = new WriteableBitmap(image.Width, image.Height);
+        using (var stream = bitmap.PixelBuffer.AsStream())
+        {
+            stream.Write(image.Pixels);
+        }
+        bitmap.Invalidate();
+        card.PictureWidth = image.Width / pose.Scale;
+        card.PictureHeight = image.Height / pose.Scale;
+        card.PictureMargin = new Thickness(picture.Left / pose.Scale, picture.Top / pose.Scale, 0, 0);
+        card.Picture = bitmap;
+        card.Problem = "";
+        string zoomLabel = pose.Zoom == "native"
+            ? sampled.HasNativePixels ? "Native pixels" : "100% (no native pixels)"
+            : $"{ZoomFactor(pose.Zoom) * 100:0}%";
+        card.Shown = $"Page {sampled.Index + 1} of {sampled.Count} · {zoomLabel}";
+    }
 
     private void OnSampleChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -688,13 +778,63 @@ public sealed partial class BrowseWindow : Window
         _linkedCenter = null;
         foreach (var card in _cards)
         {
-            card.Inspected = false;
-            card.Loading = true;
-            card.Page = null;
-            card.Picture = null;
-            card.Excerpt = card.Problem = "";
+            ResetPreview(card);
         }
         QueueWork();
+    }
+
+    private static void ResetPreview(BrowseCard card)
+    {
+        card.Inspected = false;
+        card.Loading = true;
+        card.PreviewFailed = false;
+        card.DetailsAvailable = false;
+        card.Page = null;
+        card.Picture = null;
+        card.Excerpt = card.Problem = card.Shown = "";
+    }
+
+    private void OnRetryPreview(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: BrowseCard card } && _cards.Contains(card) && card.PreviewFailed)
+        {
+            ResetPreview(card);
+            QueueWork();
+        }
+    }
+
+    private async void OnBookDetails(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: BrowseCard card } || !card.DetailsAvailable
+            || !card.CanChangeFile || !_cards.Contains(card))
+        {
+            return;
+        }
+
+        int generation = _sampleGeneration;
+        string path = card.Path;
+        uint page = card.Page?.Index ?? 0;
+        card.DetailsAvailable = false;
+        try
+        {
+            var inspection = await PreviewAsync(() => WithPreview(path, book => _core.InspectBook(book.BookId, page)));
+            if (CurrentPreview(card, path, generation))
+            {
+                var fileFacts = card.Facts.TakeWhile(fact => fact.Label != "Format");
+                var format = card.Facts.FirstOrDefault(fact => fact.Label == "Format");
+                card.Facts = fileFacts.Concat(format is null ? [] : [format])
+                    .Concat(inspection.Facts.Select(f => new BrowseFact(f.Label, f.Value))).ToArray();
+            }
+        }
+        catch (Exception error) when (IsPreviewError(error))
+        {
+            AppLog.Write($"Browse could not inspect {path}: {error.Message}");
+            if (CurrentPreview(card, path, generation))
+            {
+                card.DetailsAvailable = true;
+                ShowFileNotice(InfoBarSeverity.Warning, "Book details unavailable", error.Message);
+            }
+        }
     }
 
     private void OnZoomChanged(object sender, SelectionChangedEventArgs e)
@@ -707,7 +847,7 @@ public sealed partial class BrowseWindow : Window
         if (!Linked)
         {
             var active = _active?.Page is not null ? _active
-                : _cards.FirstOrDefault(c => c.Page is not null && _visible.Values.Contains(c));
+                : _cards.FirstOrDefault(c => c.Page is not null && IsVisible(c));
             if (active is not null)
             {
                 _active = active;
@@ -1174,8 +1314,8 @@ public sealed partial class BrowseWindow : Window
         var paths = _copyGroups[selected].Paths;
         PreviousCopyGroup.IsEnabled = selected > 0;
         NextCopyGroup.IsEnabled = selected + 1 < _copyGroups.Count;
-        ReplaceBooks(paths, $"Group {selected + 1:N0} of {_copyGroups.Count:N0}", paths.Count);
-        if (_cards.Count > 0)
+        bool replaced = ReplaceBooks(paths, $"Group {selected + 1:N0} of {_copyGroups.Count:N0}", paths.Count, keepExisting: true);
+        if (replaced && _cards.Count > 0)
         {
             Cards.ScrollIntoView(_cards[0], ScrollIntoViewAlignment.Leading);
         }
@@ -1228,6 +1368,7 @@ public sealed partial class BrowseWindow : Window
 
     private async void OnRefreshFolder(object sender, RoutedEventArgs e)
     {
+        Resample();
         if (_watchedFolders is not null)
         {
             WatchCurrentFolders();
@@ -1430,7 +1571,7 @@ public sealed partial class BrowseWindow : Window
             if (_folderSearch == search)
             {
                 string description = matches.Count == 0 ? "No matching books" : FolderScope;
-                ReplaceBooks(matches.Paths, description + UnreadableFolders(index), matches.Count);
+                ReplaceBooks(matches.Paths, description + UnreadableFolders(index), matches.Count, keepExisting: true);
             }
         }
         catch (OperationCanceledException) when (search.IsCancellationRequested)
