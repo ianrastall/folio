@@ -14,6 +14,7 @@ use djvu_rs::{DjVuBookmark, DjVuDocument, DocError, Rotation};
 
 use super::words::WordLayout;
 use crate::book::{Content, Loaded, PageHit, PagePoint, Pages, SearchOptions, Selection, TextRect};
+use crate::browse::{Fact, Inspection, Region};
 use crate::text::collapse_whitespace;
 use crate::{Error, ErrorKind, Result, TocEntry};
 
@@ -146,33 +147,42 @@ impl Pages for DjvuBook {
     }
 
     fn render(&self, page: u32, width: u32, height: u32) -> Result<Vec<u8>> {
-        let source = self.page(page)?;
-        let (width, height) = (width.max(1), height.max(1));
-        // djvu-rs takes the size before the page's own rotation.
-        let w = if quarter_turn(source.rotation()) { height } else { width };
-        let (nw, nh) = (u32::from(source.width()).max(1), u32::from(source.height()).max(1));
-        let (w, h) = drawing_size(nw, nh, w);
-        let options = RenderOptions::new(w, h).with_permissive(true);
-        let pixmap = render_pixmap(source, &options).map_err(|e| {
-            Error::new(ErrorKind::Damaged, format!("Page {} of the DjVu book could not be drawn: {e}.", page + 1))
-        })?;
-        self.document.enforce_cache_budget(CACHE_BUDGET, &[page as usize]);
-        // djvu-rs draws every pixel opaque.
-        let mut rgba = crate::scale::resize_rgba(
+        let pixmap = self.draw(page, (width, height))?;
+        let rgba = crate::scale::resize_rgba(
             &pixmap.data,
             (pixmap.width, pixmap.height),
-            (width, height),
+            (width.max(1), height.max(1)),
             crate::scale::FilterType::CatmullRom,
             true,
         )?;
-        // RGBA to opaque BGRA, on white where a page is transparent.
-        for px in rgba.as_chunks_mut::<4>().0 {
-            let a = u32::from(px[3]);
-            let over = |c: u8| ((u32::from(c) * a + 255 * (255 - a)) / 255) as u8;
-            let (r, g, b) = (over(px[0]), over(px[1]), over(px[2]));
-            px.copy_from_slice(&[b, g, r, 255]);
+        Ok(super::comic::onto_paper(rgba))
+    }
+
+    fn render_region(&self, page: u32, region: Region) -> Result<Vec<u8>> {
+        let (width, height) = region.full_size();
+        let pixmap = self.draw(page, (width.round() as u32, height.round() as u32))?;
+        let rgba = region.crop(&pixmap.data, (pixmap.width, pixmap.height), true)?;
+        Ok(super::comic::onto_paper(rgba))
+    }
+
+    fn inspect(&self, page: u32, _file_size: Option<u64>) -> Result<Inspection> {
+        let source = self.page(page)?;
+        let native = self.pixel_size(page);
+        let has_text = source.find_chunk(b"TXTz").is_some() || source.find_chunk(b"TXTa").is_some();
+        let mut facts = vec![Fact::new("Text layer", if has_text { "Yes" } else { "No" })];
+        if source.dpi() > 0 {
+            facts.push(Fact::new("Scan resolution", format!("{} dpi", source.dpi())));
         }
-        Ok(rgba)
+        if let Some((w, h)) = native {
+            facts.push(Fact::new("Page image", format!("{w} × {h} px")));
+        }
+        let has_layer = |chunk| source.find_chunk(chunk).is_some();
+        if has_layer(b"BG44") || has_layer(b"FG44") || has_layer(b"FGbz") {
+            facts.push(Fact::new("Scan colour", "Colour or greyscale"));
+        } else if has_layer(b"Sjbz") {
+            facts.push(Fact::new("Scan colour", "Black and white"));
+        }
+        Ok(Inspection { facts, native_size: native.map(|(w, h)| (w as f32, h as f32)), center: None })
     }
 
     fn searchable(&self) -> bool {
@@ -195,6 +205,21 @@ impl Pages for DjvuBook {
 }
 
 impl DjvuBook {
+    fn draw(&self, page: u32, (width, height): (u32, u32)) -> Result<djvu_rs::Pixmap> {
+        let source = self.page(page)?;
+        let (width, height) = (width.max(1), height.max(1));
+        // djvu-rs takes the size before the page's own rotation.
+        let w = if quarter_turn(source.rotation()) { height } else { width };
+        let (nw, nh) = (u32::from(source.width()).max(1), u32::from(source.height()).max(1));
+        let (w, h) = drawing_size(nw, nh, w);
+        let options = RenderOptions::new(w, h).with_permissive(true);
+        let pixmap = render_pixmap(source, &options).map_err(|e| {
+            Error::new(ErrorKind::Damaged, format!("Page {} of the DjVu book could not be drawn: {e}.", page + 1))
+        })?;
+        self.document.enforce_cache_budget(CACHE_BUDGET, &[page as usize]);
+        Ok(pixmap)
+    }
+
     fn page(&self, page: u32) -> Result<&djvu_rs::DjVuPage> {
         self.document.page(page as usize).map_err(|e| damaged(Some(page), &e))
     }

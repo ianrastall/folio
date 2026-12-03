@@ -174,6 +174,22 @@ pub fn dispatch(core: &Core, req: messages::Request) -> messages::Response {
             Ok((index, text)) => ok(response::Result::Sample(messages::Sample { index, text })),
             Err(e) => domain_error(id, &e),
         },
+        Some(C::InspectBook(i)) => match core.inspect_book(i.book_id, i.page) {
+            Ok(inspection) => {
+                let (native_width, native_height) = inspection.native_size.unwrap_or_default();
+                ok(response::Result::Inspection(messages::BookFacts {
+                    facts: inspection
+                        .facts
+                        .into_iter()
+                        .map(|f| messages::BookFact { label: f.label, value: f.value })
+                        .collect(),
+                    native_width,
+                    native_height,
+                    center: inspection.center.map(|(x, y)| messages::BookPagePoint { x, y }),
+                }))
+            }
+            Err(e) => domain_error(id, &e),
+        },
         Some(C::OcrPage(o)) => match core.ocr_page(o.book_id, o.page) {
             Ok(folio_core::OcrOutcome::OwnText) => {
                 ok(response::Result::Ocr(messages::OcrResult { own_text: true, ..Default::default() }))
@@ -317,7 +333,7 @@ pub unsafe extern "C" fn folio_call(
     }
 }
 
-/// Renders a PDF page at `width` × `height` pixels. On a domain failure the
+/// Renders a fixed page at `width` × `height` pixels. On a domain failure the
 /// status is `FOLIO_OK`, `*out_bitmap` is null and `*out_error` holds a
 /// `Response` with an `Error`.
 ///
@@ -333,6 +349,41 @@ pub unsafe extern "C" fn folio_render_page(
     out_bitmap: *mut *mut BitmapHandle,
     out_error: *mut *mut ResultHandle,
 ) -> i32 {
+    // SAFETY: forwarded with the same handle and output contract.
+    unsafe { render_bitmap(core, out_bitmap, out_error, |core| core.render_page(book_id, page, width, height)) }
+}
+
+/// Renders a normalized page region, with bounds measured from the top left.
+/// The status, outputs and ownership are the same as for `folio_render_page`.
+///
+/// # Safety
+/// `core` must be a live handle; `out_bitmap` and `out_error` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn folio_render_region(
+    core: *const CoreHandle,
+    book_id: u64,
+    page: u32,
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    width: u32,
+    height: u32,
+    out_bitmap: *mut *mut BitmapHandle,
+    out_error: *mut *mut ResultHandle,
+) -> i32 {
+    use folio_core::{book::TextRect, browse::Region};
+    let region = Region { bounds: TextRect { left, top, right, bottom }, width, height };
+    // SAFETY: forwarded with the same handle and output contract.
+    unsafe { render_bitmap(core, out_bitmap, out_error, |core| core.render_region(book_id, page, region)) }
+}
+
+unsafe fn render_bitmap(
+    core: *const CoreHandle,
+    out_bitmap: *mut *mut BitmapHandle,
+    out_error: *mut *mut ResultHandle,
+    render: impl FnOnce(&Core) -> folio_core::Result<folio_core::Bitmap>,
+) -> i32 {
     if core.is_null() || out_bitmap.is_null() || out_error.is_null() {
         return FOLIO_INVALID_ARGUMENT;
     }
@@ -346,7 +397,7 @@ pub unsafe extern "C" fn folio_render_page(
     if core.poisoned.load(Ordering::Acquire) {
         return FOLIO_UNUSABLE;
     }
-    match catch_unwind(AssertUnwindSafe(|| core.core.render_page(book_id, page, width, height))) {
+    match catch_unwind(AssertUnwindSafe(|| render(&core.core))) {
         Ok(Ok(bitmap)) => {
             // SAFETY: checked non-null above.
             unsafe { *out_bitmap = Box::into_raw(Box::new(BitmapHandle { bitmap })) };

@@ -23,8 +23,9 @@ use tiff::ColorType;
 use tiff::decoder::{Decoder, DecodingResult, Limits};
 use tiff::tags::Tag;
 
-use super::comic::{check_size, on_paper};
+use super::comic::{check_size, on_paper, onto_paper};
 use crate::book::{Content, Loaded, Pages};
+use crate::browse::{Fact, Inspection, Region};
 use crate::{Error, ErrorKind, Result};
 
 /// Largest decoded page, in bytes, before conversion.
@@ -188,6 +189,37 @@ impl Tiff {
 impl Pages for Tiff {
     fn pixel_size(&self, page: u32) -> Option<(u32, u32)> {
         self.pixels.get(page as usize).copied()
+    }
+
+    fn inspect(&self, page: u32, _file_size: Option<u64>) -> Result<Inspection> {
+        let mut decoder = lock(&self.decoder);
+        decoder.seek_to_image(self.ifds[page as usize]).map_err(damaged)?;
+        let (w, h) = self.pixels[page as usize];
+        let (x, y) = resolution(&mut decoder);
+        let dpi = if x == y { format!("{x:.0} dpi") } else { format!("{x:.0} × {y:.0} dpi") };
+        let mut facts = vec![Fact::new("Page image", format!("{w} × {h} px")), Fact::new("Image resolution", dpi)];
+        if let Ok(Some(bits)) = decoder.find_tag_unsigned_vec::<u16>(Tag::BitsPerSample) {
+            let bits = bits.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
+            facts.push(Fact::new("Bits per sample", bits));
+        }
+        let compression = decoder.find_tag_unsigned::<u16>(Tag::Compression).ok().flatten().unwrap_or(1);
+        let name = match compression {
+            1 => "Uncompressed",
+            2..=4 => "Fax",
+            5 => "LZW",
+            6 | 7 => "JPEG",
+            8 | 32946 => "Deflate",
+            32773 => "PackBits",
+            50000 => "Zstandard",
+            _ => "Unknown",
+        };
+        facts.push(Fact::new("Image compression", name));
+        Ok(Inspection { facts, native_size: Some((w as f32, h as f32)), center: None })
+    }
+
+    fn render_region(&self, page: u32, region: Region) -> Result<Vec<u8>> {
+        let image = self.decode(page)?;
+        Ok(onto_paper(region.crop(&image.pixels, (image.width, image.height), image.opaque)?))
     }
 
     fn render(&self, page: u32, width: u32, height: u32) -> Result<Vec<u8>> {

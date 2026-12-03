@@ -12,7 +12,7 @@
 
 **One position format.** A position is an index (PDF page or EPUB spine item) plus how far into it the view starts. Restoring a position is therefore independent of zoom, text size and window size.
 
-**Bulk transfer for pages.** Page bitmaps cross the ABI through a dedicated `folio_render_page` export and bitmap handle, as the stack reference allows for hot bulk data. EPUB resources travel in protobuf `bytes` fields, which measured fast enough (they are small and read once per page load).
+**Bulk transfer for pages.** Whole pages and Browse regions cross the ABI through dedicated `folio_render_page` and `folio_render_region` exports using the same bitmap handle, as the stack reference allows for hot bulk data. EPUB resources travel in protobuf `bytes` fields, which measured fast enough (they are small and read once per page load).
 
 **No view models.** The main window and the two reader views keep their small amount of state in code-behind; there are no two-way bindings for CommunityToolkit.Mvvm to remove.
 
@@ -36,9 +36,9 @@
 
 ## Windows
 
-**Title bar (section 6, region 1).** The main window's title is `Book title (Format) - Folio 0.17.0` rather than `Document name - App name`: the format names what kind of file is open, and the version shows which Folio is running. Ian asked for both. Browse's title is `Browse - Folio 0.17.0`. The status bar also starts with the format.
+**Title bar (section 6, region 1).** The main window's title is `Book title (Format) - Folio 0.18.0`. Ian asked for the file format and Folio version in the title. Browse's title is `Browse - Folio 0.18.0`. The status bar also starts with the format.
 
-**Browse window size.** Browse opens at 1600 × 1000 (within the display's work area), larger than section 6.1's secondary windows, so two or three pages at 100% fit side by side.
+**Browse window size.** Browse opens at 1600 × 1000 within the display's work area. The extra width accommodates two 600 × 600 snapshots side by side.
 
 ## OCR
 

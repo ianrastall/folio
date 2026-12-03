@@ -58,6 +58,9 @@ try
     }
     var preview = core.PreviewBook(Path.Combine(books, "sample.epub"));
     Check(core.SampleText(preview.BookId, 0).Text.Length > 0, "a previewed EPUB gives a text sample");
+    var epubFacts = core.InspectBook(preview.BookId, 0);
+    Check(epubFacts.Facts.Any(f => f.Label == "EPUB version" && f.Value == "3.0")
+        && epubFacts.Facts.Any(f => f.Label == "Contents" && f.Value == "Yes"), "EPUB facts cross the binding");
     core.CloseBook(preview.BookId);
     core.SavePosition(epub.BookId, new Position { Index = 1, Fraction = 0.5, Progress = 0.6 });
     core.CloseBook(epub.BookId);
@@ -67,6 +70,26 @@ try
     var page = core.RenderPage(pdf.BookId, 0, 306, 396);
     Check(page.Width == 306 && page.Height == 396 && page.Pixels.Length == 306 * 396 * 4, "PDF page renders at the asked size");
     Check(page.Pixels[0] == 255 && page.Pixels[3] == 255, "PDF page is opaque white paper");
+    var pdfFacts = core.InspectBook(pdf.BookId, 0);
+    Check(pdfFacts.NativeWidth == 0 && pdfFacts.Center is { X: > 0 and < 1, Y: > 0 and < 1 }
+        && pdfFacts.Facts.Any(f => f.Label == "Page kind" && f.Value == "Made digitally"), "PDF inspection returns facts and its text centre");
+    var whole = core.RenderPage(pdf.BookId, 0, 300, 400);
+    var crop = core.RenderRegion(pdf.BookId, 0, 0.25f, 0.25f, 0.75f, 0.75f, 150, 200);
+    // PDFium's antialiasing can differ for characters clipped by the bitmap edge.
+    const int edge = 4;
+    Check(crop.Width == 150 && crop.Height == 200 && Enumerable.Range(edge, crop.Height - 2 * edge).All(y =>
+        crop.Pixels.AsSpan((y * crop.Width + edge) * 4, (crop.Width - 2 * edge) * 4)
+            .SequenceEqual(whole.Pixels.AsSpan(((y + 100) * whole.Width + 75 + edge) * 4, (crop.Width - 2 * edge) * 4))),
+        "an offset PDF region matches the interior of the corresponding whole-page crop");
+    try
+    {
+        core.RenderRegion(pdf.BookId, 0, 0, float.NaN, 1, 1, 600, 600);
+        Check(false, "invalid region bounds are refused");
+    }
+    catch (FolioBookException e)
+    {
+        Check(e.Kind == ErrorKind.InvalidArgument, "invalid region bounds cross the binding as InvalidArgument");
+    }
     var hits = core.SearchPage(pdf.BookId, 0, "lamp", matchCase: false, wholeWord: true);
     Check(hits.Count == 3 && hits[0].Rects.Count == 1 && hits[0].Context.Contains("lamp on the desk"), "PDF search finds matches with places and context");
     Check(core.OcrPage(pdf.BookId, 0).OwnText, "a PDF page with text is not read by OCR");

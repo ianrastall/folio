@@ -76,6 +76,9 @@ public sealed class FolioCore : IDisposable
     public Sample SampleText(ulong bookId, uint from) =>
         Call(new Request { SampleText = new SampleText { BookId = bookId, From = from } }).Sample;
 
+    public BookFacts InspectBook(ulong bookId, uint page) =>
+        Call(new Request { InspectBook = new InspectBook { BookId = bookId, Page = page } }).Inspection;
+
     public void CloseBook(ulong bookId) => Call(new Request { CloseBook = new CloseBook { BookId = bookId } });
 
     public Resource ReadResource(ulong bookId, string path) =>
@@ -127,14 +130,24 @@ public sealed class FolioCore : IDisposable
 
     public IReadOnlyList<FormatInfo> ListFormats() => Call(new Request { ListFormats = new ListFormats() }).Formats.Formats;
 
-    public unsafe RenderedPage RenderPage(ulong bookId, uint page, uint width, uint height)
+    public RenderedPage RenderPage(ulong bookId, uint page, uint width, uint height) =>
+        Draw((out BitmapSafeHandle bitmap, out ResultSafeHandle error) =>
+            NativeMethods.folio_render_page(_handle, bookId, page, width, height, out bitmap, out error));
+
+    public RenderedPage RenderRegion(ulong bookId, uint page, float left, float top, float right, float bottom, uint width, uint height) =>
+        Draw((out BitmapSafeHandle bitmap, out ResultSafeHandle error) =>
+            NativeMethods.folio_render_region(_handle, bookId, page, left, top, right, bottom, width, height, out bitmap, out error));
+
+    private delegate NativeStatus DrawBitmap(out BitmapSafeHandle bitmap, out ResultSafeHandle error);
+
+    private static unsafe RenderedPage Draw(DrawBitmap draw)
     {
         NativeStatus status;
         BitmapSafeHandle bitmap;
         ResultSafeHandle error;
         try
         {
-            status = NativeMethods.folio_render_page(_handle, bookId, page, width, height, out bitmap, out error);
+            status = draw(out bitmap, out error);
         }
         catch (ObjectDisposedException)
         {

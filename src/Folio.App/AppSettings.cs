@@ -42,7 +42,7 @@ public sealed class AppSettings : Jupiter.UI.IAccentPreferences, Jupiter.UI.IThe
     /// <summary>The page Browse shows from each book: "3", "10" or "random".</summary>
     public string BrowseSample { get; set; } = "10";
 
-    /// <summary>The size Browse shows pages at: "1", "1.5" or "2" (100% to 200%).</summary>
+    /// <summary>The shared Browse zoom, from 100% to 400% or native pixels.</summary>
     public string BrowseZoom { get; set; } = "1";
 
     /// <summary>The file type last exported to ("md", "txt" or "docx"), offered first next time.</summary>

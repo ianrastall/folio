@@ -16,6 +16,7 @@ use image::ImageReader;
 use zip::ZipArchive;
 
 use crate::book::{Content, Loaded, Pages};
+use crate::browse::{Fact, Inspection, Region};
 use crate::scale::{FilterType, resize_rgba};
 use crate::text::{collapse_whitespace, decode_xml};
 use crate::{Error, ErrorKind, Result};
@@ -207,6 +208,15 @@ impl Comic {
             .or_else(|| self.page_bytes(page, None).ok().and_then(header))
     }
 
+    fn page_length(&self, page: usize) -> Option<u64> {
+        match &self.store {
+            Store::Zip(archive) => lock(archive).by_name(&self.names[page]).ok().map(|entry| entry.size()),
+            Store::Tar(_, spans) => Some(spans[page].1),
+            Store::Memory(pages) => Some(pages[page].len() as u64),
+            Store::File(path) => std::fs::metadata(path).ok().map(|m| m.len()),
+        }
+    }
+
     fn decode(&self, page: u32) -> Result<Arc<Decoded>> {
         {
             let mut decoded = lock(&self.decoded);
@@ -241,7 +251,60 @@ impl Pages for Comic {
         if let Some((_, image)) = lock(&self.decoded).iter().find(|(p, _)| *p == page) {
             return Some((image.width, image.height));
         }
-        self.dimensions(page as usize)
+        ((page as usize) < self.names.len()).then(|| self.dimensions(page as usize)).flatten()
+    }
+
+    fn inspect(&self, page: u32, _file_size: Option<u64>) -> Result<Inspection> {
+        let mut sizes = Vec::new();
+        let mut formats = std::collections::BTreeSet::new();
+        let mut selected = None;
+        let mut quality = None;
+        for i in 0..self.names.len() {
+            let Ok(header) = self.page_bytes(i, Some(HEADER_BYTES)) else { continue };
+            let Ok(reader) = ImageReader::new(Cursor::new(&header)).with_guessed_format() else { continue };
+            let format = reader.format();
+            if let Some(name) = format.and_then(image_format) {
+                formats.insert(name);
+            }
+            let size = reader.into_dimensions().ok().or_else(|| self.dimensions(i));
+            sizes.extend(size);
+            if i == page as usize {
+                selected = size;
+                if format == Some(image::ImageFormat::Jpeg) {
+                    quality = jpeg_quality(&header);
+                }
+            }
+        }
+        let mut facts = Vec::new();
+        if !formats.is_empty() {
+            facts.push(Fact::new("Image formats", formats.into_iter().collect::<Vec<_>>().join(", ")));
+        }
+        let pixels = |(w, h)| format!("{w} × {h} px");
+        if let Some((w, h)) = selected {
+            facts.push(Fact::new("Page image", pixels((w, h))));
+            if let Some(bytes) = self.page_length(page as usize) {
+                facts.push(Fact::new(
+                    "Page bytes per pixel",
+                    format!("{:.2}", bytes as f64 / (f64::from(w) * f64::from(h))),
+                ));
+            }
+        }
+        if let Some(q) = quality {
+            facts.push(Fact::new("Estimated JPEG quality", format!("{q}%")));
+        }
+        sizes.sort_unstable_by_key(|&(w, h)| (u64::from(w) * u64::from(h), w, h));
+        if let Some(&smallest) = sizes.first() {
+            facts.push(Fact::new("Typical page image", pixels(sizes[(sizes.len() - 1) / 2])));
+            facts.push(Fact::new("Smallest page image", pixels(smallest)));
+            facts.push(Fact::new("Landscape spreads", sizes.iter().filter(|(w, h)| w > h).count()));
+        }
+        Ok(Inspection { facts, native_size: selected.map(|(w, h)| (w as f32, h as f32)), center: None })
+    }
+
+    fn render_region(&self, page: u32, region: Region) -> Result<Vec<u8>> {
+        let image = self.decode(page)?;
+        let cropped = region.crop(&image.rgba, (image.width, image.height), image.opaque)?;
+        Ok(onto_paper(cropped))
     }
 
     fn render(&self, page: u32, width: u32, height: u32) -> Result<Vec<u8>> {
@@ -266,14 +329,77 @@ pub fn check_size(width: u32, height: u32) -> Result<()> {
 /// BGRA a paged view draws, so transparent parts show as paper.
 pub fn on_paper(rgba: &[u8], source: (u32, u32), opaque: bool, (width, height): (u32, u32)) -> Result<Vec<u8>> {
     let filter = if width < source.0 { FilterType::Bilinear } else { FilterType::CatmullRom };
-    let scaled = resize_rgba(rgba, source, (width, height), filter, opaque)?;
-    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
-    for p in scaled.as_chunks::<4>().0 {
+    Ok(onto_paper(resize_rgba(rgba, source, (width, height), filter, opaque)?))
+}
+
+pub(crate) fn onto_paper(mut rgba: Vec<u8>) -> Vec<u8> {
+    for p in rgba.as_chunks_mut::<4>().0 {
         let [r, g, b, a] = *p;
         let over = |c: u8| ((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a))) / 255) as u8;
-        pixels.extend_from_slice(&[over(b), over(g), over(r), 255]);
+        *p = [over(b), over(g), over(r), 255];
     }
-    Ok(pixels)
+    rgba
+}
+
+fn image_format(format: image::ImageFormat) -> Option<&'static str> {
+    use image::ImageFormat::*;
+    Some(match format {
+        Jpeg => "JPEG",
+        Png => "PNG",
+        WebP => "WebP",
+        Gif => "GIF",
+        Bmp => "BMP",
+        _ => return None,
+    })
+}
+
+fn jpeg_quality(mut bytes: &[u8]) -> Option<u32> {
+    const STANDARD: [u8; 64] = [
+        16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29,
+        51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121,
+        120, 101, 72, 92, 95, 98, 112, 100, 103, 99,
+    ];
+    const ZIGZAG: [usize; 64] = [
+        0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14,
+        21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60,
+        61, 54, 47, 55, 62, 63,
+    ];
+    bytes = bytes.strip_prefix(&[0xFF, 0xD8])?;
+    while let Some(after_marker) = bytes.strip_prefix(&[0xFF]) {
+        let marker_at = after_marker.iter().position(|&b| b != 0xFF)?;
+        let (marker, rest) = after_marker[marker_at..].split_first()?;
+        if matches!(marker, 0xDA | 0xD9) {
+            break;
+        }
+        let length = u16::from_be_bytes(rest.get(..2)?.try_into().ok()?) as usize;
+        let mut tables = rest.get(2..length)?;
+        if *marker == 0xDB {
+            while let Some((&info, values)) = tables.split_first() {
+                let precision = match info >> 4 {
+                    0 => 1,
+                    1 => 2,
+                    _ => return None,
+                };
+                let data = values.get(..64 * precision)?;
+                if info & 0x0F == 0 {
+                    let sum: f64 = data
+                        .chunks_exact(precision)
+                        .zip(ZIGZAG)
+                        .map(|(q, i)| {
+                            let value = if precision == 1 { u16::from(q[0]) } else { u16::from_be_bytes([q[0], q[1]]) };
+                            f64::from(value) * 100.0 / f64::from(STANDARD[i])
+                        })
+                        .sum();
+                    let scale = sum / 64.0;
+                    let quality = if scale <= 100.0 { (200.0 - scale) / 2.0 } else { 5000.0 / scale };
+                    return Some(quality.round().clamp(1.0, 100.0) as u32);
+                }
+                tables = &values[data.len()..];
+            }
+        }
+        bytes = &rest[length..];
+    }
+    None
 }
 
 /// What ComicInfo.xml says: (title, writer, read right to left). Manga

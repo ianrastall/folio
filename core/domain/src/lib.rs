@@ -9,6 +9,7 @@
 //! `core/ffi` and the CLI in `cli/` both use it directly.
 
 pub mod book;
+pub mod browse;
 pub mod drm;
 pub mod epub;
 pub mod export;

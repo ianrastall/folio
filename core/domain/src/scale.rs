@@ -22,11 +22,27 @@ pub fn resize_rgba(
     if (width, height) == (to_width, to_height) {
         return Ok(rgba.to_vec());
     }
+    crop_rgba(rgba, (width, height), (to_width, to_height), filter, opaque, (0.0, 0.0, width.into(), height.into()))
+}
+
+pub(crate) fn crop_rgba(
+    rgba: &[u8],
+    (width, height): (u32, u32),
+    (to_width, to_height): (u32, u32),
+    filter: FilterType,
+    opaque: bool,
+    (left, top, crop_width, crop_height): (f64, f64, f64, f64),
+) -> Result<Vec<u8>> {
     let failed =
         |e: &dyn std::fmt::Display| Error::new(ErrorKind::Internal, format!("A page could not be resized: {e}."));
     let source = ImageRef::new(width, height, rgba, PixelType::U8x4).map_err(|e| failed(&e))?;
     let mut target = Image::new(to_width, to_height, PixelType::U8x4);
-    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(filter)).use_alpha(!opaque);
+    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(filter)).use_alpha(!opaque).crop(
+        left,
+        top,
+        crop_width,
+        crop_height,
+    );
     Resizer::new().resize(&source, &mut target, &options).map_err(|e| failed(&e))?;
     Ok(target.into_vec())
 }

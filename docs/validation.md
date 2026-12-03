@@ -1,5 +1,13 @@
 # Validation
 
+## 0.18.0 (2 December 2026)
+
+- Release checks ran 104 core tests, 3 ABI tests and 28 managed binding checks. The new checks cover EPUB facts, PDF classification and text bounds, region pixels against the whole-page render, native-pixel cropping, and invalid region rejection.
+- In a scratch library, Browse showed two Chess Results snapshots side by side at 100% and 400%. Dragging one at 400% moved both. With Move together off, dragging the first card moved that card alone. Open on the second card added its PDF in a reader tab. The PDF inspection identified 600 dpi black-and-white scans with OCR text and a 300–600 dpi range over 20 sampled pages.
+- File > Browse > Find books in a folder… opened the folder picker in the reader's directory. Searching the Chess Results folder for `chess results 197?-*.PDF` returned the three expected PDFs. The scratch library still contained just the book opened in the reader.
+- The managed boundary returned native sizes of 3624 × 5412 px for the 600 dpi Chess Informant DjVu and 1988 × 3056 / 3057 px for page 10 of the two JPEG comics. All three rendered 600 × 600 regions. Managed preview calls for these books and the Word and OpenDocument editions left the test library empty.
+- The per-user installer registered version 0.18.0 for uninstall. The Folio Start menu shortcut pointed to the installed executable, which launched and opened a PDF in a scratch library.
+
 ## 0.17.0 (2 December 2026): Browse, format in title and status bars
 
 - Core test: a previewed EPUB is not added to the recent list and has no position; its text sample is plain text from a document of the book; a long sample ends at a word. Binding check: 24 (new: a previewed EPUB gives a text sample).

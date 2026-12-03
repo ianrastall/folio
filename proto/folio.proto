@@ -41,7 +41,32 @@ message Request {
     ExportBook export_book = 13;
     OcrPage ocr_page = 14;
     SampleText sample_text = 15;
+    InspectBook inspect_book = 16;
   }
+}
+
+// Browse facts and rendering geometry for a fixed page, or facts for a reflowable book.
+message InspectBook {
+  uint64 book_id = 1;
+  uint32 page = 2;
+}
+
+message BookFact {
+  string label = 1;
+  string value = 2;
+}
+
+message BookFacts {
+  repeated BookFact facts = 1;
+  // Native pixels extrapolated over the displayed page. Zero when unavailable.
+  float native_width = 2;
+  float native_height = 3;
+  BookPagePoint center = 4;
+}
+
+message BookPagePoint {
+  float x = 1;
+  float y = 2;
 }
 
 // Reflowable books: a sample of the text for Browse. From document `from`
@@ -373,5 +398,6 @@ message Response {
     TextHits text_hits = 10;
     OcrResult ocr = 11;
     Sample sample = 12;
+    BookFacts inspection = 13;
   }
 }

@@ -7,7 +7,7 @@
 //! open file, so a large PDF is never loaded into memory whole.
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::{c_int, c_ulong, c_void};
+use std::ffi::{c_int, c_uint, c_ulong, c_void};
 use std::fs::File;
 use std::os::windows::fs::FileExt;
 use std::path::Path;
@@ -15,6 +15,7 @@ use std::path::Path;
 use libloading::os::windows::{Library, Symbol};
 
 use crate::book::{PageHit, PagePoint, SearchOptions, Selection, TextLine, TextRect};
+use crate::browse::Region;
 use crate::text::{collapse_whitespace, utf16le};
 use crate::{Error, ErrorKind, Result, TocEntry};
 
@@ -26,6 +27,10 @@ type Dest = *mut c_void;
 type Action = *mut c_void;
 type TextPage = *mut c_void;
 type SearchHandle = *mut c_void;
+type PageObject = *mut c_void;
+
+mod inspection;
+use inspection::{ImageMetadata, Matrix};
 
 #[repr(C)]
 struct SizeF {
@@ -120,10 +125,20 @@ api! {
     FPDF_LoadCustomDocument: fn(*mut FileAccess, *const u8) -> Document;
     FPDF_CloseDocument: fn(Document);
     FPDF_GetPageCount: fn(Document) -> c_int;
+    FPDF_GetFileVersion: fn(Document, *mut c_int) -> c_int;
     FPDF_GetPageSizeByIndexF: fn(Document, c_int, *mut SizeF) -> c_int;
     FPDF_GetMetaText: fn(Document, *const u8, *mut c_void, c_ulong) -> c_ulong;
     FPDF_LoadPage: fn(Document, c_int) -> Page;
     FPDF_ClosePage: fn(Page);
+    FPDFPage_CountObjects: fn(Page) -> c_int;
+    FPDFPage_GetObject: fn(Page, c_int) -> PageObject;
+    FPDFPageObj_GetType: fn(PageObject) -> c_int;
+    FPDFPageObj_GetMatrix: fn(PageObject, *mut Matrix) -> c_int;
+    FPDFFormObj_CountObjects: fn(PageObject) -> c_int;
+    FPDFFormObj_GetObject: fn(PageObject, c_ulong) -> PageObject;
+    FPDFImageObj_GetImageMetadata: fn(PageObject, Page, *mut ImageMetadata) -> c_int;
+    FPDFImageObj_GetImageFilterCount: fn(PageObject) -> c_int;
+    FPDFImageObj_GetImageFilter: fn(PageObject, c_int, *mut c_void, c_ulong) -> c_ulong;
     FPDF_RenderPageBitmap: fn(BitmapHandle, Page, c_int, c_int, c_int, c_int, c_int, c_int);
     FPDFBitmap_CreateEx: fn(c_int, c_int, c_int, *mut c_void, c_int) -> BitmapHandle;
     FPDFBitmap_FillRect: fn(BitmapHandle, c_int, c_int, c_int, c_int, c_ulong) -> c_int;
@@ -269,6 +284,23 @@ impl PdfEngine {
     /// Renders a page to `width` × `height` BGRA pixels (premultiplied, opaque),
     /// rows top to bottom with no padding, on a white page.
     pub fn render(&mut self, id: u64, page: u32, width: u32, height: u32) -> Result<Vec<u8>> {
+        self.draw(id, page, (width, height), [0, 0, width as c_int, height as c_int])
+    }
+
+    pub fn render_region(&mut self, id: u64, page: u32, region: Region) -> Result<Vec<u8>> {
+        let (w, h) = region.full_size();
+        let left = -(f64::from(region.bounds.left) * w).round() as c_int;
+        let top = -(f64::from(region.bounds.top) * h).round() as c_int;
+        self.draw(id, page, (region.width, region.height), [left, top, w.round() as c_int, h.round() as c_int])
+    }
+
+    fn draw(
+        &mut self,
+        id: u64,
+        page: u32,
+        (width, height): (u32, u32),
+        [left, top, full_w, full_h]: [c_int; 4],
+    ) -> Result<Vec<u8>> {
         let document =
             self.documents.get(&id).ok_or_else(|| Error::new(ErrorKind::InvalidArgument, "That PDF is not open."))?;
         if page >= document.page_count {
@@ -303,7 +335,7 @@ impl PdfEngine {
                 return Err(Error::new(ErrorKind::Engine, "The PDF engine could not allocate a page."));
             }
             (self.api.FPDFBitmap_FillRect)(bitmap, 0, 0, w, h, 0xFFFF_FFFF);
-            (self.api.FPDF_RenderPageBitmap)(bitmap, handle, 0, 0, w, h, 0, FPDF_ANNOT);
+            (self.api.FPDF_RenderPageBitmap)(bitmap, handle, left, top, full_w, full_h, 0, FPDF_ANNOT);
             (self.api.FPDFBitmap_Destroy)(bitmap);
             (self.api.FPDF_ClosePage)(handle);
         }

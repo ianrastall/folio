@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use crate::browse::{Fact, Inspection, Region};
 use crate::{Result, SpineItem, TocEntry};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +21,10 @@ pub enum Layout {
 pub trait Resources: Send + Sync {
     /// The file's media type and bytes.
     fn read(&self, path: &str) -> Result<(String, Vec<u8>)>;
+
+    fn facts(&self) -> Vec<Fact> {
+        Vec::new()
+    }
 }
 
 /// A rectangle on a page as fractions of the page's width and height,
@@ -74,6 +79,21 @@ pub trait Pages: Send + Sync {
     /// Draws a page to `width` × `height` BGRA pixels (premultiplied, opaque),
     /// rows top to bottom with no padding.
     fn render(&self, page: u32, width: u32, height: u32) -> Result<Vec<u8>>;
+
+    fn inspect(&self, page: u32, _file_size: Option<u64>) -> Result<Inspection> {
+        Ok(Inspection {
+            native_size: self.pixel_size(page).map(|(w, h)| (w as f32, h as f32)),
+            ..Inspection::default()
+        })
+    }
+
+    fn render_region(&self, page: u32, region: Region) -> Result<Vec<u8>> {
+        // Fallback for a renderer that takes the whole page, within its bitmap budget.
+        let (w, h) = region.full_size();
+        let scale = (8192.0 / w).min(8192.0 / h).min((24_000_000.0 / (w * h)).sqrt()).min(1.0);
+        let (w, h) = ((w * scale).round().max(1.0) as u32, (h * scale).round().max(1.0) as u32);
+        region.crop(&self.render(page, w, h)?, (w, h), true)
+    }
 
     /// Whether the pages have text to search and select.
     fn searchable(&self) -> bool {

@@ -12,6 +12,7 @@ use std::sync::Mutex;
 use roxmltree::{Document, Node, ParsingOptions};
 use zip::ZipArchive;
 
+use crate::browse::Fact;
 use crate::paths::{is_external, parent, percent_decode, resolve, split_fragment};
 use crate::text::{collapse_whitespace, decode_xml};
 use crate::{Error, ErrorKind, Result, SpineItem, TocEntry};
@@ -35,6 +36,7 @@ pub struct Epub {
     pub right_to_left: bool,
     pub spine: Vec<SpineItem>,
     pub toc: Vec<TocEntry>,
+    pub(crate) facts: Vec<Fact>,
 }
 
 struct ManifestItem {
@@ -95,6 +97,7 @@ impl Epub {
             right_to_left: false,
             spine: Vec::new(),
             toc: Vec::new(),
+            facts: Vec::new(),
         };
         book.refuse_drm()?;
         let package_path = book.package_path()?;
@@ -197,11 +200,25 @@ impl Epub {
         let package = document.root_element();
         let base = parent(package_path).to_owned();
 
+        if let Some(version) = attribute(package, "version").filter(|s| !s.is_empty()) {
+            self.facts.push(Fact::new("EPUB version", version));
+        }
         if let Some(metadata) = child(package, "metadata") {
             self.title = elements(metadata, "title").map(text_of).find(|t| !t.is_empty()).unwrap_or_default();
             let authors: Vec<String> = elements(metadata, "creator").map(text_of).filter(|t| !t.is_empty()).collect();
             self.authors = authors.join(", ");
             self.language = elements(metadata, "language").map(text_of).next().unwrap_or_default();
+            for (tag, label) in [("publisher", "Publisher"), ("date", "Date")] {
+                if let Some(value) = elements(metadata, tag).map(text_of).find(|value| !value.is_empty()) {
+                    self.facts.push(Fact::new(label, value));
+                }
+            }
+            let identifier = attribute(package, "unique-identifier")
+                .and_then(|id| elements(metadata, "identifier").find(|n| attribute(*n, "id") == Some(id)))
+                .or_else(|| child(metadata, "identifier"));
+            if let Some(value) = identifier.map(text_of).filter(|value| !value.is_empty()) {
+                self.facts.push(Fact::new("Identifier", value));
+            }
         }
 
         let mut manifest: HashMap<String, ManifestItem> = HashMap::new();
@@ -215,6 +232,24 @@ impl Epub {
                 manifest.insert(id.to_owned(), ManifestItem { path, media_type, properties });
             }
         }
+
+        let media = manifest.values().map(|item| item.media_type.as_str());
+        self.facts.push(Fact::new("Pictures", media.clone().filter(|m| m.starts_with("image/")).count()));
+        self.facts.push(Fact::new(
+            "Embedded fonts",
+            media
+                .filter(|m| {
+                    m.starts_with("font/")
+                        || matches!(
+                            *m,
+                            "application/vnd.ms-opentype"
+                                | "application/font-sfnt"
+                                | "application/font-woff"
+                                | "application/x-font-ttf"
+                        )
+                })
+                .count(),
+        ));
 
         let spine_node = child(package, "spine");
         let mut linear = Vec::new();

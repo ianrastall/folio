@@ -33,6 +33,12 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(Library)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial NativeStatus folio_render_region(
+        CoreSafeHandle core, ulong bookId, uint page, float left, float top, float right, float bottom,
+        uint width, uint height, out BitmapSafeHandle bitmap, out ResultSafeHandle error);
+
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial NativeStatus folio_bitmap_data(
         BitmapSafeHandle bitmap, out byte* pixels, out nuint length, out uint width, out uint height, out uint stride);
 

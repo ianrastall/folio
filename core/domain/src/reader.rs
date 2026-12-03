@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::book::{Content, Layout, PageHit, PagePoint, SearchOptions, Selection};
+use crate::book::{Content, Layout, PageHit, PagePoint, Resources, SearchOptions, Selection, TextRect};
+use crate::browse::{self, Fact, Inspection, Region};
 use crate::export;
 use crate::formats::{self, Engines, FormatInfo};
 use crate::library::{self, Library, Opened};
@@ -25,6 +26,20 @@ use crate::{BookInfo, Error, ErrorKind, Position, RecentBook, Result};
 
 /// Book ids are unique in the process, because the PDF engine is shared by every core.
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+fn missing_page(page: u32) -> Error {
+    Error::new(ErrorKind::InvalidArgument, format!("The book has no page {}.", u64::from(page) + 1))
+}
+
+fn read_markup(resources: &dyn Resources, path: &str) -> Result<String> {
+    let (media_type, bytes) = resources.read(path)?;
+    // As a browser reads it: the charset the media type gives, then the document's own.
+    let declared = media_type
+        .split(';')
+        .find_map(|p| p.trim().strip_prefix("charset=").map(|c| c.trim_matches('"').to_owned()))
+        .or_else(|| formats::declared_encoding(&bytes));
+    Ok(formats::decode_markup(&bytes, declared.as_deref()))
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -244,6 +259,58 @@ impl Core {
         })
     }
 
+    /// Facts for the sampled page and its book, independent of the shell's display.
+    pub fn inspect_book(&self, id: u64, page: u32) -> Result<Inspection> {
+        self.guarded(id, |book| match &book.content {
+            Content::Reflowable(resources) => {
+                let mut facts = resources.facts();
+                facts.push(Fact::new("Sections", book.spine.len()));
+                let words = book.spine.iter().try_fold(0usize, |sum, path| {
+                    let markup = read_markup(resources.as_ref(), path)?;
+                    let text = textsearch::document_text(&markup);
+                    let count = text
+                        .split(|c| c.is_whitespace())
+                        .filter(|word| word.iter().any(|c| c.is_alphanumeric()))
+                        .count();
+                    Ok::<_, Error>(sum + count)
+                });
+                if let Ok(words) = words {
+                    facts.push(Fact::new("Words", words));
+                }
+                facts.push(Fact::new("Contents", if book.toc.is_empty() { "No" } else { "Yes" }));
+                Ok(Inspection { facts, ..Inspection::default() })
+            }
+            Content::Paged(pages) => {
+                if page >= book.page_count {
+                    return Err(missing_page(page));
+                }
+                let size = std::fs::metadata(&book.path).ok().map(|m| m.len());
+                let mut inspection = pages.inspect(page, size)?;
+                if inspection.center.is_none()
+                    && let Some(read) = self.ocr_read(book, page)
+                {
+                    inspection.center = browse::center(read.words.iter().map(|word| {
+                        let [left, top, right, bottom] = word.rect;
+                        TextRect { left, top, right, bottom }
+                    }));
+                }
+                Ok(inspection)
+            }
+        })
+    }
+
+    pub fn render_region(&self, id: u64, page: u32, region: Region) -> Result<Bitmap> {
+        self.guarded(id, |book| {
+            let pages = paged(book)?;
+            if page >= book.page_count {
+                return Err(missing_page(page));
+            }
+            region.check()?;
+            let pixels = pages.render_region(page, region)?;
+            Ok(Bitmap { width: region.width, height: region.height, stride: region.width * 4, pixels })
+        })
+    }
+
     /// Paged books: the matches for `query` on one page. The shell searches a
     /// book page by page, so the engine is free to draw pages in between and a
     /// search can stop at any page.
@@ -266,13 +333,7 @@ impl Core {
             let path = book.spine.get(index as usize).ok_or_else(|| {
                 Error::new(ErrorKind::InvalidArgument, format!("The book has no section {}.", index + 1))
             })?;
-            let (media_type, bytes) = resources.read(path)?;
-            // As a browser reads it: the charset the media type gives, then the document's own.
-            let declared = media_type
-                .split(';')
-                .find_map(|p| p.trim().strip_prefix("charset=").map(|c| c.trim_matches('"').to_owned()))
-                .or_else(|| formats::declared_encoding(&bytes));
-            let markup = formats::decode_markup(&bytes, declared.as_deref());
+            let markup = read_markup(resources.as_ref(), path)?;
             Ok(textsearch::search(&markup, query, options))
         })
     }
@@ -328,12 +389,7 @@ impl Core {
             let mut longest: (u32, String) = (0, String::new());
             for step in 0..count.min(64) {
                 let index = (from as usize + step) % count;
-                let Ok((media_type, bytes)) = resources.read(&book.spine[index]) else { continue };
-                let declared = media_type
-                    .split(';')
-                    .find_map(|p| p.trim().strip_prefix("charset=").map(|c| c.trim_matches('"').to_owned()))
-                    .or_else(|| formats::declared_encoding(&bytes));
-                let markup = formats::decode_markup(&bytes, declared.as_deref());
+                let Ok(markup) = read_markup(resources.as_ref(), &book.spine[index]) else { continue };
                 let text: String = textsearch::document_text(&markup).into_iter().collect();
                 let text = text.trim();
                 let index = u32::try_from(index).unwrap_or(0);

@@ -765,6 +765,38 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void OnBrowseFolder(object sender, RoutedEventArgs e)
+    {
+        var folder = await PickBrowseFolderAsync(AppWindow.Id,
+            CurrentBook is { } book ? Path.GetDirectoryName(book.Path) : null);
+        if (!_closed && folder is not null && Browse() is { } browse)
+        {
+            browse.ShowFolder(folder);
+            browse.Activate();
+        }
+    }
+
+    internal async Task<string?> PickBrowseFolderAsync(Microsoft.UI.WindowId owner, string? suggested)
+    {
+        var picker = new FolderPicker(owner);
+        if (!string.IsNullOrEmpty(suggested))
+        {
+            picker.SuggestedFolder = suggested;
+        }
+        try
+        {
+            return (await picker.PickSingleFolderAsync())?.Path;
+        }
+        catch (Exception e) when (e is COMException or UnauthorizedAccessException)
+        {
+            AppLog.Write($"The folder dialog could not be shown: {e.Message}");
+            return null;
+        }
+    }
+
+    internal HashSet<string> ReadableExtensions() =>
+        _formats.SelectMany(f => f.Extensions).Select(x => $".{x}").ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Books of the open book's format (any of its extensions) in its folder.</summary>
     private void OnBrowseSameType(object sender, RoutedEventArgs e)
     {
@@ -785,7 +817,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         string stem = Path.GetFileNameWithoutExtension(book.Path);
-        var readable = _formats.SelectMany(f => f.Extensions).Select(x => $".{x}").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var readable = ReadableExtensions();
         ShowBrowse(BooksIn(folder, path => readable.Contains(Path.GetExtension(path))
             && string.Equals(Path.GetFileNameWithoutExtension(path), stem, StringComparison.OrdinalIgnoreCase)), $"books named {stem}");
     }
@@ -814,13 +846,21 @@ public sealed partial class MainWindow : Window
             ShowNotice(InfoBarSeverity.Informational, "Nothing to browse", "No other books were found.");
             return;
         }
-        if (_browseWindow is null)
+        if (Browse() is { } browse)
+        {
+            browse.Show(paths, description);
+            browse.Activate();
+        }
+    }
+
+    private BrowseWindow? Browse()
+    {
+        if (_core is not null && _browseWindow is null)
         {
             _browseWindow = new BrowseWindow(this, _core);
             _browseWindow.Closed += (_, _) => _browseWindow = null;
         }
-        _browseWindow.Show(paths, description);
-        _browseWindow.Activate();
+        return _browseWindow;
     }
 
     /// <summary>A book clicked in Browse: open it here, in a tab, and bring this window forward.</summary>

@@ -1,54 +1,73 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
+using System.IO.Enumeration;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Jupiter.Folio.Interop;
 using Jupiter.Folio.Interop.Messages;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
-using Microsoft.Windows.Storage.Pickers;
+using Windows.Foundation;
 using Windows.Graphics;
+using Windows.System;
 
 namespace Jupiter.Folio.App;
 
-/// <summary>One book in Browse: its sample page or text, and what it is.</summary>
+public sealed record BrowseFact(string Label, string Value);
+
+internal sealed record BrowsePage(uint Index, int Count, double Width, double Height, BookFacts Inspection)
+{
+    public Point Center => Inspection.Center is { } center ? new Point(center.X, center.Y) : new Point(0.5, 0.5);
+
+    public bool HasNativePixels => Inspection.NativeWidth > 0 && Inspection.NativeHeight > 0;
+}
+
 public sealed partial class BrowseCard(string path) : INotifyPropertyChanged
 {
     public string Path { get; } = path;
-
     public string Name { get; } = System.IO.Path.GetFileName(path);
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
     private ImageSource? _picture;
-    private string _excerpt = "", _problem = "", _detail = "", _shown = "";
+    private string _excerpt = "", _problem = "", _shown = "";
     private bool _loading = true;
+    private double _pictureWidth, _pictureHeight;
+    private Thickness _pictureMargin;
+    private IReadOnlyList<BrowseFact> _facts = [];
 
     public ImageSource? Picture { get => _picture; set => Set(ref _picture, value); }
 
-    private double _pictureWidth, _pictureHeight;
-
-    /// <summary>The page's size on screen, in view pixels: its size at the chosen zoom.</summary>
     public double PictureWidth { get => _pictureWidth; set => Set(ref _pictureWidth, value); }
 
     public double PictureHeight { get => _pictureHeight; set => Set(ref _pictureHeight, value); }
 
-    /// <summary>Books laid out from text have no pages to draw: a sample of their text instead.</summary>
+    public Thickness PictureMargin { get => _pictureMargin; set => Set(ref _pictureMargin, value); }
+
     public string Excerpt { get => _excerpt; set => Set(ref _excerpt, value); }
 
     public string Problem { get => _problem; set => Set(ref _problem, value); }
 
-    /// <summary>"PDF · 473 pages · 12.4 MB".</summary>
-    public string Detail { get => _detail; set => Set(ref _detail, value); }
-
-    /// <summary>"Page 10 of 473", or the book's title and authors.</summary>
     public string Shown { get => _shown; set => Set(ref _shown, value); }
 
+    public IReadOnlyList<BrowseFact> Facts { get => _facts; set => Set(ref _facts, value); }
+
     public bool Loading { get => _loading; set => Set(ref _loading, value); }
+
+    internal BrowsePage? Page { get; set; }
+    internal bool Inspected { get; set; }
+    internal Point Center { get; set; } = new(0.5, 0.5);
+    internal string? Zoom { get; set; }
+    internal long Frame { get; set; }
+    internal long DrawnFrame { get; set; }
+    internal long LastDraw { get; set; }
 
     private void Set<T>(ref T field, T value, [CallerMemberName] string name = "")
     {
@@ -60,31 +79,29 @@ public sealed partial class BrowseCard(string path) : INotifyPropertyChanged
     }
 }
 
-/// <summary>
-/// Browse - Folio: one page from each of several books side by side, to
-/// help choose between candidates (several scans or editions of one title,
-/// or one title in several formats). Page 3, page 10 or a random page of
-/// each; books laid out from text show a sample of their text. Books are
-/// opened only to look at, so the recent list and saved places are not
-/// touched. Clicking a book opens it in a tab of the main window.
-/// </summary>
 public sealed partial class BrowseWindow : Window
 {
-    /// <summary>The most books one Browse shows.</summary>
     public const int MaxBooks = 300;
-
-    /// <summary>View pixels per point at 100%, as in the reader.</summary>
+    private const double SnapshotSize = 600;
     private const double PointsToDips = 96.0 / 72.0;
-
-    /// <summary>The most pixels a sample page is drawn with; larger pages are drawn smaller.</summary>
-    private const double MaxPixels = 48.0 * 1024 * 1024;
+    private static readonly string[] ZoomSteps = ["1", "1.5", "2", "3", "4"];
 
     private readonly MainWindow _main;
     private readonly FolioCore _core;
     private readonly ObservableCollection<BrowseCard> _cards = [];
+    private readonly Dictionary<FrameworkElement, BrowseCard> _visible = [];
     private string _description = "";
-    private int _generation;
-    private bool _closed, _loading = true;
+    private string? _folder;
+    private int _sampleGeneration, _searchGeneration;
+    private long _drawOrder;
+    private bool _closed, _ready, _working, _updatingZoom;
+    private Point? _linkedCenter;
+    private BrowseCard? _active;
+    private double _scale = 1;
+    private XamlRoot? _xamlRoot;
+    private UIElement? _dragSurface;
+    private uint _dragPointer;
+    private Point _lastPointer;
 
     public BrowseWindow(MainWindow main, FolioCore core)
     {
@@ -98,45 +115,88 @@ public sealed partial class BrowseWindow : Window
         Closed += (_, _) =>
         {
             _closed = true;
+            if (_xamlRoot is not null)
+            {
+                _xamlRoot.Changed -= OnXamlRootChanged;
+            }
             App.Current.Accent.Detach(Root);
             App.Current.Theme.Detach(this);
         };
         Cards.ItemsSource = _cards;
-        string sample = App.Current.Settings.BrowseSample;
-        SampleBox.SelectedIndex = Math.Max(0, SampleBox.Items.OfType<ComboBoxItem>().ToList().FindIndex(i => (string)i.Tag == sample));
-        RerollButton.Visibility = sample == "random" ? Visibility.Visible : Visibility.Collapsed;
-        string zoom = App.Current.Settings.BrowseZoom;
-        ZoomBox.SelectedIndex = Math.Max(0, ZoomBox.Items.OfType<ComboBoxItem>().ToList().FindIndex(i => (string)i.Tag == zoom));
-        _loading = false;
+        SelectTag(SampleBox, App.Current.Settings.BrowseSample, fallback: 1);
+        SelectTag(ZoomBox, App.Current.Settings.BrowseZoom, fallback: 0);
+        RerollButton.Visibility = SampleSetting == "random" ? Visibility.Visible : Visibility.Collapsed;
 
-        // Room for two or three cards side by side: 1600 × 1000, minimum 720 × 480, centred on the main window's display.
-        bool sized = false;
         Root.Loaded += (_, _) =>
         {
-            if (sized)
+            if (_ready)
             {
                 return;
             }
-            sized = true;
-            double scale = Root.XamlRoot.RasterizationScale;
+            _xamlRoot = Root.XamlRoot;
+            _scale = _xamlRoot.RasterizationScale;
+            _xamlRoot.Changed += OnXamlRootChanged;
             var area = DisplayArea.GetFromWindowId(_main.AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-            int width = Math.Min((int)(1600 * scale), area.Width);
-            int height = Math.Min((int)(1000 * scale), area.Height);
+            int width = Math.Min((int)(1600 * _scale), area.Width);
+            int height = Math.Min((int)(1000 * _scale), area.Height);
             AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
             if (AppWindow.Presenter is OverlappedPresenter presenter)
             {
-                presenter.PreferredMinimumWidth = (int)(720 * scale);
-                presenter.PreferredMinimumHeight = (int)(480 * scale);
+                presenter.PreferredMinimumWidth = (int)(720 * _scale);
+                presenter.PreferredMinimumHeight = (int)(480 * _scale);
             }
-            _ = LoadAsync();
+            _ready = true;
+            if (_folder is not null)
+            {
+                PatternBox.Focus(FocusState.Programmatic);
+            }
+            QueueWork();
         };
     }
 
-    /// <summary>Shows these books in place of any shown before, in natural order ("2" before "10").</summary>
+    private static void SelectTag(ComboBox box, string tag, int fallback)
+    {
+        int index = box.Items.OfType<ComboBoxItem>().ToList().FindIndex(i => i.Tag as string == tag);
+        box.SelectedIndex = index < 0 ? fallback : index;
+    }
+
+    private static string Tag(ComboBox box, string fallback) => (box.SelectedItem as ComboBoxItem)?.Tag as string ?? fallback;
+
+    private string SampleSetting => Tag(SampleBox, "10");
+    private bool Linked => LinkedBox.IsChecked == true;
+    private string CommonZoom => App.Current.Settings.BrowseZoom;
+
     public void Show(IEnumerable<string> paths, string description)
     {
+        _searchGeneration++;
+        _folder = null;
+        FolderSearch.Visibility = Visibility.Collapsed;
+        ReplaceBooks(paths, description);
+    }
+
+    internal void ShowFolder(string folder)
+    {
+        _searchGeneration++;
+        _folder = folder;
+        FolderSearch.Visibility = Visibility.Visible;
+        FolderText.Text = folder;
+        ReplaceBooks([], "Enter a file name or pattern.");
+        if (_ready)
+        {
+            PatternBox.Focus(FocusState.Programmatic);
+            PatternBox.SelectAll();
+        }
+    }
+
+    private void ReplaceBooks(IEnumerable<string> paths, string description)
+    {
         _description = description;
+        _sampleGeneration++;
+        _visible.Clear();
         _cards.Clear();
+        _linkedCenter = null;
+        _active = null;
+        UpdateZoomBox(CommonZoom);
         AddBooks(paths);
     }
 
@@ -149,131 +209,212 @@ public sealed partial class BrowseWindow : Window
         {
             _cards.Add(new BrowseCard(path));
         }
-        if (Root.XamlRoot is not null)
-        {
-            _ = LoadAsync();
-        }
+        ShowStatus();
+        QueueWork();
     }
 
-    private string SampleSetting => (SampleBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "10";
-
-    private double ZoomSetting =>
-        double.TryParse((ZoomBox.SelectedItem as ComboBoxItem)?.Tag as string, System.Globalization.CultureInfo.InvariantCulture, out double zoom) ? zoom : 1;
-
-    private void ShowStatus(int done)
+    private void ShowStatus()
     {
-        string what = SampleSetting switch { "3" => "page 3 of each", "random" => "a random page of each", _ => "page 10 of each" };
-        what += $" at {ZoomSetting * 100:0}%";
+        if (_cards.Count == 0)
+        {
+            StatusText.Text = _description;
+            return;
+        }
         string count = _cards.Count == 1 ? "1 book" : $"{_cards.Count} books";
-        string progress = done < _cards.Count ? $" · Loading {done + 1} of {_cards.Count}…" : "";
-        string limit = _cards.Count >= MaxBooks ? $" (the first {MaxBooks})" : "";
-        StatusText.Text = $"{count}{limit} · {_description} · {what}{progress}";
+        string limit = _cards.Count >= MaxBooks ? $" (up to {MaxBooks} shown)" : "";
+        StatusText.Text = $"{count}{limit} · {_description}";
     }
 
-    /// <summary>Draws each card's sample, one book at a time; a newer load stops an older one.</summary>
-    private async Task LoadAsync()
+    private void OnCardLoaded(object sender, RoutedEventArgs e) => Track((FrameworkElement)sender, true);
+
+    private void OnCardUnloaded(object sender, RoutedEventArgs e) => Track((FrameworkElement)sender, false);
+
+    private void OnCardViewportChanged(FrameworkElement sender, EffectiveViewportChangedEventArgs e)
     {
-        int generation = ++_generation;
-        string setting = SampleSetting;
-        double zoom = ZoomSetting;
-        double scale = Root.XamlRoot?.RasterizationScale ?? 1;
-        var cards = _cards.ToList();
-        foreach (var card in cards)
+        var view = e.EffectiveViewport;
+        bool visible = view.Width > 0 && view.Height > 0
+            && view.X < sender.ActualWidth && view.Right > 0
+            && view.Y < sender.ActualHeight && view.Bottom > 0;
+        Track(sender, visible);
+    }
+
+    private void Track(FrameworkElement element, bool visible)
+    {
+        var card = visible ? element.DataContext as BrowseCard : null;
+        if (_visible.TryGetValue(element, out var previous) && previous != card)
         {
-            card.Loading = true;
-            card.Picture = null;
-            card.Excerpt = card.Problem = "";
+            _visible.Remove(element);
+            previous.Picture = null;
+            previous.DrawnFrame = -1;
         }
-        for (int i = 0; i < cards.Count; i++)
+        if (card is not null)
         {
-            if (_closed || generation != _generation)
+            _visible[element] = card;
+            QueueWork();
+        }
+    }
+
+    private void QueueWork()
+    {
+        if (_ready && !_closed && !_working)
+        {
+            _working = true;
+            DispatcherQueue.TryEnqueue(async () => await WorkAsync());
+        }
+    }
+
+    /// <summary>Only visible cards hold bitmaps. One worker processes the latest requested frame for each card.</summary>
+    private async Task WorkAsync()
+    {
+        try
+        {
+            while (!_closed)
             {
-                return;
-            }
-            ShowStatus(i);
-            var card = cards[i];
-            try
-            {
-                var sample = await Task.Run(() => Sample(card.Path, setting, zoom, scale));
-                if (_closed || generation != _generation)
+                var visible = _visible.Values.ToHashSet();
+                var card = _cards.FirstOrDefault(c => visible.Contains(c) && !c.Inspected)
+                    ?? visible.Where(c => c.Page is not null && c.DrawnFrame != c.Frame).MinBy(c => c.LastDraw);
+                if (card is null)
                 {
                     return;
                 }
-                card.Detail = sample.Detail;
-                card.Shown = sample.Shown;
-                if (sample.Pixels is { } pixels)
+                int generation = _sampleGeneration;
+                if (!card.Inspected)
                 {
-                    var bitmap = new WriteableBitmap(sample.Width, sample.Height);
+                    string sampleSetting = SampleSetting;
+                    var result = await Task.Run(() => Inspect(card.Path, sampleSetting));
+                    if (_closed || generation != _sampleGeneration)
+                    {
+                        continue;
+                    }
+                    card.Facts = result.Facts;
+                    card.Shown = result.Shown;
+                    card.Excerpt = result.Text;
+                    card.Problem = result.Problem;
+                    card.Page = result.Page;
+                    card.Inspected = true;
+                    card.Loading = result.Page is not null;
+                    card.DrawnFrame = -1;
+                    if (result.Page is { } page)
+                    {
+                        card.Center = page.Center;
+                        if (page.Inspection.Center is not null && _linkedCenter is null)
+                        {
+                            _linkedCenter = page.Center;
+                            if (Linked)
+                            {
+                                RedrawAll();
+                            }
+                        }
+                    }
+                    continue;
+                }
+                var sampled = card.Page!;
+                long frame = card.Frame;
+                string zoom = Linked ? CommonZoom : card.Zoom ?? CommonZoom;
+                double scale = _scale;
+                var center = Linked ? _linkedCenter ?? new Point(0.5, 0.5) : card.Center;
+                var plan = Plan(sampled, zoom, scale, center);
+                try
+                {
+                    var image = await Task.Run(() => Draw(card.Path, sampled.Index, plan));
+                    if (_closed || generation != _sampleGeneration || !_visible.Values.Contains(card))
+                    {
+                        continue;
+                    }
+                    var bitmap = new WriteableBitmap(image.Width, image.Height);
                     using (var stream = bitmap.PixelBuffer.AsStream())
                     {
-                        stream.Write(pixels);
+                        stream.Write(image.Pixels);
                     }
                     bitmap.Invalidate();
-                    card.PictureWidth = sample.Width / scale;
-                    card.PictureHeight = sample.Height / scale;
+                    card.PictureWidth = image.Width / scale;
+                    card.PictureHeight = image.Height / scale;
+                    card.PictureMargin = new Thickness(plan.X.Offset / scale, plan.Y.Offset / scale, 0, 0);
                     card.Picture = bitmap;
+                    card.Problem = "";
+                    string zoomLabel = zoom == "native"
+                        ? sampled.HasNativePixels ? "Native pixels" : "100% (no native pixels)"
+                        : $"{ZoomFactor(zoom) * 100:0}%";
+                    card.Shown = $"Page {sampled.Index + 1} of {sampled.Count} · {zoomLabel}";
                 }
-                card.Excerpt = sample.Text ?? "";
-                if (sample.Pixels is null && string.IsNullOrWhiteSpace(sample.Text))
+                catch (FolioCoreException e)
                 {
-                    card.Problem = "This book has no text to show.";
+                    if (_closed || generation != _sampleGeneration)
+                    {
+                        continue;
+                    }
+                    card.Problem = e.Message;
+                    AppLog.Write($"Browse could not draw {card.Path}: {e.Message}");
                 }
+                card.Loading = false;
+                card.LastDraw = ++_drawOrder;
+                card.DrawnFrame = frame;
             }
-            catch (FolioCoreException e)
-            {
-                card.Problem = e.Message;
-                card.Detail = FileDetail(card.Path, null);
-                AppLog.Write($"Browse could not show {card.Path}: {e.Message}");
-            }
-            card.Loading = false;
         }
-        if (!_closed && generation == _generation)
+        finally
         {
-            ShowStatus(cards.Count);
+            _working = false;
         }
     }
 
-    private sealed record SampleResult(string Detail, string Shown, byte[]? Pixels, int Width, int Height, string? Text);
+    private sealed record InspectionResult(IReadOnlyList<BrowseFact> Facts, string Shown, string Text, string Problem, BrowsePage? Page);
 
-    /// <summary>On a worker thread: opens the book only to look at, takes its sample and closes it.</summary>
-    private SampleResult Sample(string path, string setting, double zoom, double scale)
+    private InspectionResult Inspect(string path, string sampleSetting)
+    {
+        var facts = new List<BrowseFact> { new("Folder", Path.GetDirectoryName(path) ?? "") };
+        try
+        {
+            var file = new FileInfo(path);
+            double bytes = file.Length;
+            string size = bytes >= 1024 * 1024 ? $"{bytes / (1024 * 1024):0.0} MB" : $"{bytes / 1024:0.0} KB";
+            facts.Add(new BrowseFact("File size", size));
+            facts.Add(new BrowseFact("Last modified", file.LastWriteTime.ToString("g", CultureInfo.CurrentCulture)));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Write($"Browse could not read file details for {path}: {e.Message}");
+        }
+        try
+        {
+            return WithPreview(path, book =>
+            {
+                facts.Add(new BrowseFact("Format", book.FormatName));
+                bool paged = book.Layout == BookLayout.Paged;
+                int count = paged ? book.Pages.Count : book.Spine.Count;
+                uint index = (uint)(sampleSetting switch
+                {
+                    "3" => Math.Min(2, Math.Max(0, count - 1)),
+                    "random" => Random.Shared.Next(Math.Max(1, count)),
+                    _ => Math.Min(9, Math.Max(0, count - 1)),
+                });
+                var inspection = _core.InspectBook(book.BookId, index);
+                if (paged)
+                {
+                    string shown = $"Page {index + 1} of {count}";
+                    facts.AddRange(inspection.Facts.Select(f => new BrowseFact(f.Label, f.Value)));
+                    var size = book.Pages[(int)index];
+                    return new InspectionResult(facts, shown, "", "", new BrowsePage(index, count, size.Width, size.Height, inspection));
+                }
+                var excerpt = _core.SampleText(book.BookId, index);
+                string section = $"Section {excerpt.Index + 1} of {count}";
+                facts.AddRange(inspection.Facts.Select(f => new BrowseFact(f.Label, f.Value)));
+                return new InspectionResult(facts, section, excerpt.Text,
+                    string.IsNullOrWhiteSpace(excerpt.Text) ? "This book has no text to show." : "", null);
+            });
+        }
+        catch (FolioCoreException e)
+        {
+            AppLog.Write($"Browse could not show {path}: {e.Message}");
+            return new InspectionResult(facts, "", "", e.Message, null);
+        }
+    }
+
+    private T WithPreview<T>(string path, Func<BookInfo, T> use)
     {
         var book = _core.PreviewBook(path);
         try
         {
-            string named = string.Join(" · ", new[] { book.Title, book.Authors }.Where(s => s.Length > 0));
-            if (book.Layout == BookLayout.Paged)
-            {
-                int count = book.Pages.Count;
-                int page = setting switch
-                {
-                    "3" => Math.Min(2, count - 1),
-                    "random" => Random.Shared.Next(count),
-                    _ => Math.Min(9, count - 1),
-                };
-                var size = book.Pages[page];
-                // The page at the chosen zoom and the display's pixel density, so it looks as it does in the reader at that size.
-                double pixels = PointsToDips * zoom * scale;
-                double area = size.Width * pixels * size.Height * pixels;
-                if (area > MaxPixels)
-                {
-                    pixels *= Math.Sqrt(MaxPixels / area);
-                }
-                uint width = (uint)Math.Max(1, Math.Round(size.Width * pixels)), height = (uint)Math.Max(1, Math.Round(size.Height * pixels));
-                var rendered = _core.RenderPage(book.BookId, (uint)page, width, height);
-                string shown = $"Page {page + 1} of {count} at {zoom * 100:0}%" + (named.Length > 0 ? $" · {named}" : "");
-                return new SampleResult(FileDetail(path, book), shown, rendered.Pixels, rendered.Width, rendered.Height, null);
-            }
-            int sections = book.Spine.Count;
-            uint from = setting switch
-            {
-                "3" => (uint)Math.Min(2, Math.Max(0, sections - 1)),
-                "random" => (uint)Random.Shared.Next(Math.Max(1, sections)),
-                _ => (uint)Math.Min(9, Math.Max(0, sections - 1)),
-            };
-            var sample = _core.SampleText(book.BookId, from);
-            string where = $"Section {sample.Index + 1} of {sections}" + (named.Length > 0 ? $" · {named}" : "");
-            return new SampleResult(FileDetail(path, book), where, null, 0, 0, sample.Text);
+            return use(book);
         }
         finally
         {
@@ -281,57 +422,249 @@ public sealed partial class BrowseWindow : Window
             {
                 _core.CloseBook(book.BookId);
             }
-            catch (FolioCoreException)
+            catch (FolioCoreException e)
             {
+                AppLog.Write($"Browse could not close {path}: {e.Message}");
             }
         }
     }
 
-    /// <summary>"PDF · 473 pages · 12.4 MB".</summary>
-    private static string FileDetail(string path, BookInfo? book)
+    private readonly record struct Axis(float Start, float End, uint Length, int Offset);
+
+    private static Axis CropAxis(double center, int extent, int viewport)
     {
-        var parts = new List<string>();
-        if (book is not null)
-        {
-            parts.Add(book.FormatName);
-            parts.Add(book.Layout == BookLayout.Paged
-                ? (book.Pages.Count == 1 ? "1 page" : $"{book.Pages.Count} pages")
-                : (book.Spine.Count == 1 ? "1 section" : $"{book.Spine.Count} sections"));
-        }
-        try
-        {
-            double bytes = new FileInfo(path).Length;
-            parts.Add(bytes >= 1024 * 1024 ? $"{bytes / (1024 * 1024):0.0} MB" : $"{Math.Max(1, bytes / 1024):0} KB");
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-        }
-        return string.Join(" · ", parts);
+        int start = (int)Math.Round(center * extent - viewport / 2.0);
+        int from = Math.Max(0, start);
+        int to = Math.Min(extent, start + viewport);
+        return new Axis((float)from / extent, (float)to / extent, (uint)(to - from), from - start);
     }
+
+    private static (double Width, double Height) PixelExtent(BrowsePage page, string zoom, double scale)
+    {
+        if (zoom == "native" && page.HasNativePixels)
+        {
+            return (page.Inspection.NativeWidth, page.Inspection.NativeHeight);
+        }
+        double factor = ZoomFactor(zoom);
+        return (page.Width * PointsToDips * factor * scale, page.Height * PointsToDips * factor * scale);
+    }
+
+    private static double ZoomFactor(string zoom) =>
+        ZoomSteps.Contains(zoom) ? double.Parse(zoom, CultureInfo.InvariantCulture) : 1;
+
+    private static (Axis X, Axis Y) Plan(BrowsePage page, string zoom, double scale, Point center)
+    {
+        var extent = PixelExtent(page, zoom, scale);
+        int side = (int)Math.Round(SnapshotSize * scale);
+        int w = (int)Math.Clamp(Math.Round(extent.Width), 1, 500_000);
+        int h = (int)Math.Clamp(Math.Round(extent.Height), 1, 500_000);
+        return (CropAxis(center.X, w, side), CropAxis(center.Y, h, side));
+    }
+
+    private RenderedPage Draw(string path, uint page, (Axis X, Axis Y) region) =>
+        WithPreview(path, book => _core.RenderRegion(book.BookId, page,
+            region.X.Start, region.Y.Start, region.X.End, region.Y.End, region.X.Length, region.Y.Length));
 
     private void OnSampleChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_loading)
+        if (!_ready)
         {
             return;
         }
         App.Current.Settings.BrowseSample = SampleSetting;
         App.Current.Settings.Save();
         RerollButton.Visibility = SampleSetting == "random" ? Visibility.Visible : Visibility.Collapsed;
-        _ = LoadAsync();
+        Resample();
     }
 
-    private void OnReroll(object sender, RoutedEventArgs e) => _ = LoadAsync();
+    private void OnReroll(object sender, RoutedEventArgs e) => Resample();
+
+    private void Resample()
+    {
+        _sampleGeneration++;
+        _linkedCenter = null;
+        foreach (var card in _cards)
+        {
+            card.Inspected = false;
+            card.Loading = true;
+            card.Page = null;
+            card.Picture = null;
+            card.Excerpt = card.Problem = "";
+        }
+        QueueWork();
+    }
 
     private void OnZoomChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_loading)
+        if (!_ready || _updatingZoom)
         {
             return;
         }
-        App.Current.Settings.BrowseZoom = (ZoomBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "1";
+        string zoom = Tag(ZoomBox, "1");
+        if (!Linked)
+        {
+            var active = _active?.Page is not null ? _active
+                : _cards.FirstOrDefault(c => c.Page is not null && _visible.Values.Contains(c));
+            if (active is not null)
+            {
+                _active = active;
+                active.Zoom = zoom;
+                Redraw(active);
+                return;
+            }
+        }
+        SetCommonZoom(zoom);
+    }
+
+    private void SetCommonZoom(string zoom)
+    {
+        App.Current.Settings.BrowseZoom = zoom;
         App.Current.Settings.Save();
-        _ = LoadAsync();
+        RedrawAll();
+    }
+
+    private void UpdateZoomBox(string zoom)
+    {
+        _updatingZoom = true;
+        SelectTag(ZoomBox, zoom, fallback: 0);
+        _updatingZoom = false;
+    }
+
+    private void OnLinkChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_ready)
+        {
+            return;
+        }
+        if (Linked)
+        {
+            _linkedCenter = _active?.Center ?? _linkedCenter;
+            string zoom = _active?.Zoom ?? CommonZoom;
+            UpdateZoomBox(zoom);
+            SetCommonZoom(zoom);
+        }
+        else
+        {
+            foreach (var card in _cards)
+            {
+                card.Center = _linkedCenter ?? card.Center;
+                card.Zoom = null;
+            }
+        }
+    }
+
+    private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs e)
+    {
+        if (_scale != sender.RasterizationScale)
+        {
+            _scale = sender.RasterizationScale;
+            RedrawAll();
+        }
+    }
+
+    private void Redraw(BrowseCard card)
+    {
+        card.Frame++;
+        QueueWork();
+    }
+
+    private void RedrawAll()
+    {
+        foreach (var card in _cards)
+        {
+            card.Frame++;
+        }
+        QueueWork();
+    }
+
+    private void ActivateCard(BrowseCard card)
+    {
+        _active = card;
+        if (!Linked)
+        {
+            UpdateZoomBox(card.Zoom ?? CommonZoom);
+        }
+    }
+
+    private void OnSnapshotPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement surface || surface.DataContext is not BrowseCard { Page: not null } card)
+        {
+            return;
+        }
+        var pointer = e.GetCurrentPoint(surface);
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse && !pointer.Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+        ActivateCard(card);
+        if (_dragSurface is null && surface.CapturePointer(e.Pointer))
+        {
+            _dragSurface = surface;
+            _dragPointer = e.Pointer.PointerId;
+            _lastPointer = pointer.Position;
+            e.Handled = true;
+        }
+    }
+
+    private void OnSnapshotMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement surface || surface != _dragSurface || e.Pointer.PointerId != _dragPointer
+            || surface.DataContext is not BrowseCard { Page: { } page } card)
+        {
+            return;
+        }
+        var point = e.GetCurrentPoint(surface).Position;
+        var center = Linked ? _linkedCenter ?? new Point(0.5, 0.5) : card.Center;
+        var extent = PixelExtent(page, Linked ? CommonZoom : card.Zoom ?? CommonZoom, _scale);
+        var moved = new Point(Math.Clamp(center.X - (point.X - _lastPointer.X) * _scale / extent.Width, 0, 1),
+            Math.Clamp(center.Y - (point.Y - _lastPointer.Y) * _scale / extent.Height, 0, 1));
+        _lastPointer = point;
+        if (moved == center)
+        {
+            return;
+        }
+        if (Linked)
+        {
+            _linkedCenter = moved;
+            RedrawAll();
+        }
+        else
+        {
+            card.Center = moved;
+            Redraw(card);
+        }
+        e.Handled = true;
+    }
+
+    private void OnSnapshotReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is UIElement surface && surface == _dragSurface && e.Pointer.PointerId == _dragPointer)
+        {
+            _dragSurface = null;
+            surface.ReleasePointerCapture(e.Pointer);
+            e.Handled = true;
+        }
+    }
+
+    private void OnSnapshotWheel(object sender, PointerRoutedEventArgs e)
+    {
+        // Ordinary wheel input scrolls through the candidate list.
+        if ((e.KeyModifiers & VirtualKeyModifiers.Control) == 0
+            || sender is not FrameworkElement surface || surface.DataContext is not BrowseCard { Page: not null } card)
+        {
+            return;
+        }
+        int delta = e.GetCurrentPoint(surface).Properties.MouseWheelDelta;
+        if (delta == 0)
+        {
+            return;
+        }
+        ActivateCard(card);
+        int step = Math.Max(0, Array.IndexOf(ZoomSteps, Linked ? CommonZoom : card.Zoom ?? CommonZoom));
+        string zoom = ZoomSteps[Math.Clamp(step + Math.Sign(delta), 0, ZoomSteps.Length - 1)];
+        SelectTag(ZoomBox, zoom, fallback: 0);
+        e.Handled = true;
     }
 
     private async void OnAdd(object sender, RoutedEventArgs e)
@@ -343,11 +676,85 @@ public sealed partial class BrowseWindow : Window
         }
     }
 
+    private void OnCardFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: BrowseCard { Page: not null } card })
+        {
+            ActivateCard(card);
+        }
+    }
+
+    private void OnOpenCard(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: BrowseCard card })
+        {
+            _main.OpenFromBrowse(card.Path);
+        }
+    }
+
     private void OnCardClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is BrowseCard card)
         {
             _main.OpenFromBrowse(card.Path);
+        }
+    }
+
+    private async void OnChangeFolder(object sender, RoutedEventArgs e)
+    {
+        var folder = await _main.PickBrowseFolderAsync(AppWindow.Id, _folder);
+        if (!_closed && folder is not null)
+        {
+            ShowFolder(folder);
+        }
+    }
+
+    private async void OnSearch(object sender, RoutedEventArgs e) => await SearchFolderAsync();
+
+    private async void OnPatternKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            e.Handled = true;
+            await SearchFolderAsync();
+        }
+    }
+
+    private async Task SearchFolderAsync()
+    {
+        if (_folder is not { } folder)
+        {
+            return;
+        }
+        int generation = ++_searchGeneration;
+        string pattern = PatternBox.Text.Trim();
+        if (pattern.Length == 0)
+        {
+            StatusText.Text = "Enter a file name or pattern.";
+            PatternBox.Focus(FocusState.Programmatic);
+            return;
+        }
+        StatusText.Text = "Searching…";
+        var extensions = _main.ReadableExtensions();
+        try
+        {
+            bool wildcard = pattern.Contains('*') || pattern.Contains('?');
+            var paths = await Task.Run(() => Directory.EnumerateFiles(folder).Where(path =>
+                extensions.Contains(Path.GetExtension(path)) && (wildcard
+                    ? FileSystemName.MatchesSimpleExpression(pattern, Path.GetFileName(path), ignoreCase: true)
+                    : Path.GetFileName(path).Contains(pattern, StringComparison.OrdinalIgnoreCase))).ToList());
+            if (!_closed && generation == _searchGeneration)
+            {
+                ReplaceBooks(paths, paths.Count == 0 ? "No books match this file name or pattern." : $"Matches for {pattern}");
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            if (!_closed && generation == _searchGeneration)
+            {
+                ReplaceBooks([], "The folder could not be searched.");
+                AppLog.Write($"Browse could not search {folder}: {e.Message}");
+            }
         }
     }
 
