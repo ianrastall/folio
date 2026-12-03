@@ -1,5 +1,11 @@
 # Validation
 
+## 0.18.2 (2 December 2026): Browse card actions
+
+- Release checks passed 104 core tests, 3 ABI tests and 41 managed checks. Five new managed checks cover hiding before the result cap, rejecting a move over an existing file, preserving file contents on move, and updating the cached folder scope after moves and removals.
+- In a three-PDF scratch comparison, marked the open PDF as Best copy and moved it into a subfolder. Browse kept the mark on the relocated card and the reader reopened the PDF at its new path. Hiding another card left its PDF on disk and excluded it from the next search. A second move in the packaged build retained the rendered preview and updated the folder label.
+- The Recycle Bin confirmation identified the full file path, warned when the reader tab would close, and made Cancel the default. Cancel kept the file. Separate checks sent generated files on C: and D: through the Windows operation and found both in the Recycle Bin.
+
 ## 0.18.1 (2 December 2026): recursive Browse search
 
 - The release checks passed 104 core tests, 3 ABI tests and 36 managed checks. Eight new managed checks cover folder-only and recursive discovery, the intersection of the three filters, contiguous text and wildcard matching, natural order with a capped result list, refresh, and cancellation.

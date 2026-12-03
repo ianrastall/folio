@@ -218,7 +218,7 @@ public sealed partial class MainWindow : Window
         {
             return;
         }
-        if (OpenTabs.FirstOrDefault(t => string.Equals(t.Path, path, StringComparison.OrdinalIgnoreCase)) is { } existing)
+        if (FindOpenTab(path) is { } existing)
         {
             if (select)
             {
@@ -868,6 +868,29 @@ public sealed partial class MainWindow : Window
     {
         Activate();
         _ = OpenBookAsync(path);
+    }
+
+    private BookTab? FindOpenTab(string path) =>
+        OpenTabs.FirstOrDefault(tab => string.Equals(tab.Path, path, StringComparison.OrdinalIgnoreCase));
+
+    internal bool IsBookOpen(string path) => FindOpenTab(path) is not null;
+
+    internal void BrowseFileChanged(string source, string? destination)
+    {
+        if (_closed)
+        {
+            return;
+        }
+        if (FindOpenTab(source) is { } tab)
+        {
+            bool select = ReferenceEquals(_tab, tab);
+            CloseTab(tab);
+            if (destination is not null)
+            {
+                _ = OpenBookAsync(destination, select);
+            }
+        }
+        _ = RefreshRecentAsync();
     }
 
     private void OnRecentClicked(object sender, ItemClickEventArgs e)

@@ -51,6 +51,9 @@ void CheckFolderSearch()
     Check(wildcard.Count == 2 && wildcard.Paths.All(p => !p.EndsWith("10.pdf")), "wildcards still match a full filename");
     var limited = shallow.Find(new(".pdf", "", ""), 1, CancellationToken.None);
     Check(limited.Count == 2 && Path.GetFileName(limited.Paths.Single()) == "Dragon Guide 2.PDF", "the result cap preserves natural order and the full count");
+    var omitted = recursive.Find(new(null, "", "Dragon Guide"), 2, CancellationToken.None,
+        new HashSet<string>([Path.Combine(folder, "dragon guide 2.pdf")], StringComparer.OrdinalIgnoreCase));
+    Check(omitted.Count == 2 && omitted.Paths.Count == 2 && omitted.Paths.All(File.Exists), "hidden cards are left out before the result cap without changing files");
     File.WriteAllText(Path.Combine(grandchild, "Later.txt"), "");
     Check(recursive.Find(new(".txt", "", ""), 10, CancellationToken.None).Count == 1
         && BrowseFolderIndex.Scan(folder, true, supported, CancellationToken.None).Count == 7, "filters reuse the listing and a new scan sees added files");
@@ -62,6 +65,31 @@ void CheckFolderSearch()
     catch (OperationCanceledException)
     {
         Check(true, "canceled folder scans stop");
+    }
+    if (OperatingSystem.IsWindows())
+    {
+        string source = Path.Combine(folder, "Dragon Guide 2.PDF");
+        string moved = Path.Combine(grandchild, Path.GetFileName(source));
+        File.WriteAllText(source, "original");
+        File.WriteAllText(moved, "existing");
+        try
+        {
+            BrowseFileOperations.Move(source, moved);
+            Check(false, "a move must not overwrite a file");
+        }
+        catch (IOException)
+        {
+            Check(File.ReadAllText(source) == "original" && File.ReadAllText(moved) == "existing", "a move must not overwrite a file");
+        }
+        File.Delete(moved);
+        BrowseFileOperations.Move(source, moved);
+        Check(!File.Exists(source) && File.ReadAllText(moved) == "original", "a move preserves the bytes and the filename at its destination");
+        var updated = recursive.WithFileChange(source, moved, CancellationToken.None);
+        var fresh = updated.Find(new(".pdf", "", "Dragon Guide"), 10, CancellationToken.None);
+        Check(fresh.Count == 2 && fresh.Paths.Contains(moved) && !fresh.Paths.Contains(source), "a move updates the cached search at the new path");
+        var pruned = updated.WithFileChange(moved, null, CancellationToken.None);
+        Check(pruned.Count == 5 && BrowseFolderIndex.InScope(folder, moved, true) && !BrowseFolderIndex.InScope(folder, moved, false),
+            "a removal updates the cached folder scope");
     }
 }
 

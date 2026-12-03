@@ -63,7 +63,40 @@ internal sealed partial class BrowseFolderIndex
         return new BrowseFolderIndex(paths, extensions.Order(StringComparer.OrdinalIgnoreCase).ToArray(), unreadable);
     }
 
-    public BrowseFolderMatches Find(BrowseFolderFilter filter, int limit, CancellationToken cancellation)
+    public BrowseFolderIndex WithFileChange(string source, string? destination, CancellationToken cancellation)
+    {
+        var paths = new List<string>(_paths.Count);
+        var extensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(string path)
+        {
+            paths.Add(path);
+            extensions.Add(Path.GetExtension(path).ToLowerInvariant());
+        }
+        foreach (string path in _paths)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (!string.Equals(path, source, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(path, destination, StringComparison.OrdinalIgnoreCase))
+            {
+                Add(path);
+            }
+        }
+        if (destination is not null)
+        {
+            Add(destination);
+        }
+        return new BrowseFolderIndex(paths, extensions.Order(StringComparer.OrdinalIgnoreCase).ToArray(), UnreadableFolders);
+    }
+
+    public static bool InScope(string folder, string path, bool recursive)
+    {
+        string relative = Path.GetRelativePath(folder, path);
+        return !Path.IsPathRooted(relative) && relative != ".."
+            && !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+            && (recursive || !relative.Contains(Path.DirectorySeparatorChar));
+    }
+
+    public BrowseFolderMatches Find(BrowseFolderFilter filter, int limit, CancellationToken cancellation, IReadOnlySet<string>? hidden = null)
     {
         var words = filter.AnyWords.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         string specific = filter.SpecificString.Trim();
@@ -74,6 +107,10 @@ internal sealed partial class BrowseFolderIndex
         foreach (string path in _paths)
         {
             cancellation.ThrowIfCancellationRequested();
+            if (hidden?.Contains(path) == true)
+            {
+                continue;
+            }
             var name = Path.GetFileName(path.AsSpan());
             if (filter.Extension is { } extension && !Path.GetExtension(name).Equals(extension, StringComparison.OrdinalIgnoreCase))
             {

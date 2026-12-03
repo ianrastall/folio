@@ -32,11 +32,13 @@
 
 **Book menu.** The domain menu is named after the content (section 9). Its chapter commands read "Next section" and "Previous section" for EPUB, where they move by spine item. For PDF they read "Next chapter" and "Previous chapter" and follow the outline.
 
+**Browse Recycle Bin icon (section 11).** The trash can uses `JupiterErrorBrush` at Ian's request so it is distinct from the X that hides a card. The action opens a confirmation dialog with Cancel as the default.
+
 **Contents pane on the left (section 7, document workspace outline pane).** It is a TreeView of the book's table of contents, expanded when the book has at most 400 entries. The current entry is selected as you read. The tree does not yet scroll to an entry that is out of view.
 
 ## Windows
 
-**Title bar (section 6, region 1).** The main window's title is `Book title (Format) - Folio 0.18.1`. Ian asked for the file format and Folio version in the title. Browse's title is `Browse - Folio 0.18.1`. The status bar also starts with the format.
+**Title bar (section 6, region 1).** The main window's title is `Book title (Format) - Folio 0.18.2`. Ian asked for the file format and Folio version in the title. Browse's title is `Browse - Folio 0.18.2`. The status bar also starts with the format.
 
 **Browse window size.** Browse opens at 1600 × 1000 within the display's work area. The extra width accommodates two 600 × 600 snapshots side by side.
 

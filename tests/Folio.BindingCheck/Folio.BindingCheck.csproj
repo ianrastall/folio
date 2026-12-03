@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Folio.Interop\Folio.Interop.csproj" />
     <Compile Include="..\..\src\Folio.App\BrowseFolderIndex.cs" Link="BrowseFolderIndex.cs" />
+    <Compile Include="..\..\src\Folio.App\BrowseFileOperations.cs" Link="BrowseFileOperations.cs" />
   </ItemGroup>
 
   <Import Project="$(RepoRoot)build\native.targets" />
