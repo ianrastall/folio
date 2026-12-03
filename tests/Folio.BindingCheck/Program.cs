@@ -23,7 +23,7 @@ void Check(bool condition, string what)
     }
 }
 
-void CheckFolderSearch()
+void CheckFolderSearch(FolioCore core)
 {
     string folder = Path.Combine(data, "browse");
     string child = Path.Combine(folder, "Shelves");
@@ -91,6 +91,19 @@ void CheckFolderSearch()
         Check(pruned.Count == 5 && BrowseFolderIndex.InScope(folder, moved, true) && !BrowseFolderIndex.InScope(folder, moved, false),
             "a removal updates the cached folder scope");
     }
+    var anotherRoot = Directory.CreateDirectory(Path.Combine(data, "second-watch")).FullName;
+    string guide = Path.Combine(anotherRoot, "D&D 5e - Dungeon Master Guide 2024.pdf");
+    File.WriteAllText(guide, "");
+    File.WriteAllText(Path.Combine(anotherRoot, "Monster Manual.pdf"), "");
+    var watched = BrowseFolderIndex.ScanWatched([folder, child, anotherRoot, Path.Combine(data, "missing-watch")],
+        true, supported, CancellationToken.None);
+    Check(watched.Count == BrowseFolderIndex.Scan(folder, true, supported, CancellationToken.None).Count + 2
+        && watched.UnreadableFolders == 1, "watched scopes deduplicate overlap and skip a missing root");
+    watched.MatchCatalog(core, CancellationToken.None);
+    Check(watched.CatalogEditions.SequenceEqual(["5e (2024)"])
+        && watched.CatalogMatch(guide)?.BookType == "Core Rulebook"
+        && watched.Find(new(".pdf", "", "", "5e (2024)"), 10, CancellationToken.None).Paths.SequenceEqual([guide]),
+        "catalog metadata and edition filters combine over watched folders while ambiguous works remain unclassified");
 }
 
 try
@@ -226,7 +239,7 @@ try
     }));
     Task.WaitAll([.. work]);
     Check(true, "concurrent calls complete");
-    CheckFolderSearch();
+    CheckFolderSearch(core);
     Console.WriteLine($"Binding check passed: {checks} checks.");
     return 0;
 }

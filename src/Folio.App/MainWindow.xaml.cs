@@ -727,7 +727,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>Asks for books, in the folder of the book being read; an empty list when none are chosen.</summary>
+    /// <summary>Asks for books, starting in the current book's folder or a watched folder.</summary>
     internal async Task<IReadOnlyList<string>> PickBooksAsync(Microsoft.UI.WindowId owner)
     {
         var picker = new FileOpenPicker(owner);
@@ -735,7 +735,8 @@ public sealed partial class MainWindow : Window
         {
             picker.FileTypeFilter.Add($".{extension}");
         }
-        if (CurrentBook is not null && Path.GetDirectoryName(CurrentBook.Path) is { } folder)
+        var currentFolder = CurrentBook is { } book ? Path.GetDirectoryName(book.Path) : null;
+        if ((currentFolder ?? _settings.WatchFolders.FirstOrDefault(Directory.Exists)) is { } folder)
         {
             picker.SuggestedFolder = folder;
         }
@@ -768,13 +769,29 @@ public sealed partial class MainWindow : Window
     private async void OnBrowseFolder(object sender, RoutedEventArgs e)
     {
         var folder = await PickBrowseFolderAsync(AppWindow.Id,
-            CurrentBook is { } book ? Path.GetDirectoryName(book.Path) : null);
+            _settings.WatchFolders.FirstOrDefault(Directory.Exists)
+                ?? (CurrentBook is { } book ? Path.GetDirectoryName(book.Path) : null));
         if (!_closed && folder is not null && Browse() is { } browse)
         {
             browse.ShowFolder(folder);
             browse.Activate();
         }
     }
+
+    private void OnBrowseWatchedFolders(object sender, RoutedEventArgs e)
+    {
+        if (_settings.WatchFolders.Count == 0)
+        {
+            OpenSettings();
+        }
+        else if (Browse() is { } browse)
+        {
+            browse.ShowWatchedFolders(_settings.WatchFolders);
+            browse.Activate();
+        }
+    }
+
+    internal void OnWatchFoldersChanged() => _browseWindow?.UpdateWatchedFolders(_settings.WatchFolders);
 
     internal async Task<string?> PickBrowseFolderAsync(Microsoft.UI.WindowId owner, string? suggested)
     {

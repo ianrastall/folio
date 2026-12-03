@@ -79,6 +79,13 @@ public sealed class FolioCore : IDisposable
     public BookFacts InspectBook(ulong bookId, uint page) =>
         Call(new Request { InspectBook = new InspectBook { BookId = bookId, Page = page } }).Inspection;
 
+    public IReadOnlyList<CatalogMatch> MatchCatalog(IEnumerable<string> paths)
+    {
+        var query = new MatchCatalog();
+        query.Paths.AddRange(paths);
+        return Call(new Request { MatchCatalog = query }).CatalogMatches.Books;
+    }
+
     public void CloseBook(ulong bookId) => Call(new Request { CloseBook = new CloseBook { BookId = bookId } });
 
     public Resource ReadResource(ulong bookId, string path) =>

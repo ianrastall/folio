@@ -39,6 +39,7 @@ public sealed partial class BrowseCard(string path) : INotifyPropertyChanged
     private string _excerpt = "", _problem = "", _shown = "";
     private bool _loading = true;
     private bool _best, _canChangeFile = true;
+    private string _catalogLabel = "";
     private double _pictureWidth, _pictureHeight;
     private Thickness _pictureMargin;
     private IReadOnlyList<BrowseFact> _facts = [];
@@ -62,6 +63,16 @@ public sealed partial class BrowseCard(string path) : INotifyPropertyChanged
     public bool Loading { get => _loading; set => Set(ref _loading, value); }
 
     public bool CanChangeFile { get => _canChangeFile; set => Set(ref _canChangeFile, value); }
+    public string CatalogLabel
+    {
+        get => _catalogLabel;
+        set
+        {
+            Set(ref _catalogLabel, value);
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CatalogVisibility)));
+        }
+    }
+    public Visibility CatalogVisibility => CatalogLabel.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 
     public Visibility BestVisibility => _best ? Visibility.Visible : Visibility.Collapsed;
     public string BestGlyph => _best ? "\uE735" : "\uE734";
@@ -110,6 +121,8 @@ public sealed partial class BrowseWindow : Window
     private const double SnapshotSize = 600;
     private const double PointsToDips = 96.0 / 72.0;
     private const string AllFileTypes = "All file types";
+    private const string AllBooks = "All books";
+    private const string AllDndBooks = "All D&D books";
     private static readonly string[] ZoomSteps = ["1", "1.5", "2", "3", "4"];
 
     private readonly MainWindow _main;
@@ -122,6 +135,11 @@ public sealed partial class BrowseWindow : Window
     private bool _searchRequestedDuringScan;
     private string _description = "";
     private string? _folder;
+    private string[]? _watchedFolders;
+    private readonly List<FileSystemWatcher> _watchers = [];
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _watchTimer;
+    private int _watchDirty;
+    private bool _updatingCatalog;
     private BrowseFolderIndex? _folderIndex;
     private CancellationTokenSource? _folderScan, _folderSearch;
     private bool _hasSearchedFolder;
@@ -149,6 +167,7 @@ public sealed partial class BrowseWindow : Window
         Closed += (_, _) =>
         {
             _closed = true;
+            StopWatching();
             CancelFolderWork();
             if (_xamlRoot is not null)
             {
@@ -181,7 +200,7 @@ public sealed partial class BrowseWindow : Window
                 presenter.PreferredMinimumHeight = (int)(480 * _scale);
             }
             _ready = true;
-            if (_folder is not null)
+            if (HasFolderScope)
             {
                 SpecificBox.Focus(FocusState.Programmatic);
             }
@@ -203,8 +222,10 @@ public sealed partial class BrowseWindow : Window
 
     public void Show(IEnumerable<string> paths, string description)
     {
+        StopWatching();
         CancelFolderWork();
         _folder = null;
+        _watchedFolders = null;
         FolderSearch.Visibility = Visibility.Collapsed;
         ResetCardActions();
         ReplaceBooks(paths, description);
@@ -212,13 +233,51 @@ public sealed partial class BrowseWindow : Window
 
     internal void ShowFolder(string folder)
     {
+        StopWatching();
         _folder = folder;
-        _hasSearchedFolder = false;
+        _watchedFolders = null;
+        BeginFolderView(folder, showResults: false);
+    }
+
+    internal void ShowWatchedFolders(IReadOnlyList<string> folders)
+    {
+        _folder = null;
+        _watchedFolders = folders.ToArray();
+        BeginFolderView(WatchedFolderLabel, showResults: true);
+        WatchCurrentFolders();
+    }
+
+    internal void UpdateWatchedFolders(IReadOnlyList<string> folders)
+    {
+        if (_watchedFolders is not null)
+        {
+            _watchedFolders = folders.ToArray();
+            FolderText.Text = WatchedFolderLabel;
+            WatchCurrentFolders();
+            _ = ScanFolderAsync();
+        }
+    }
+
+    private string WatchedFolderLabel => _watchedFolders switch
+    {
+        [string folder] => folder,
+        { Length: > 1 } folders => $"{folders.Length:N0} watched folders",
+        _ => "Add a folder in Settings to watch it here.",
+    };
+
+    private bool HasFolderScope => _folder is not null || _watchedFolders is not null;
+
+    private void BeginFolderView(string label, bool showResults)
+    {
+        CancelFolderWork();
+        _hasSearchedFolder = showResults;
         ResetCardActions();
         FolderSearch.Visibility = Visibility.Visible;
-        FolderText.Text = folder;
+        ChangeFolderButton.Visibility = _watchedFolders is null ? Visibility.Visible : Visibility.Collapsed;
+        FolderText.Text = label;
         FileTypeBox.ItemsSource = new[] { AllFileTypes };
         FileTypeBox.SelectedIndex = 0;
+        UpdateCatalogOptions([]);
         ReplaceBooks([], "");
         if (_ready)
         {
@@ -226,6 +285,66 @@ public sealed partial class BrowseWindow : Window
             SpecificBox.SelectAll();
         }
         _ = ScanFolderAsync();
+    }
+
+    private void WatchCurrentFolders()
+    {
+        StopWatching();
+        if (_watchedFolders is not { Length: > 0 } folders)
+        {
+            return;
+        }
+        foreach (string folder in folders)
+        {
+            if (!Directory.Exists(folder))
+            {
+                continue;
+            }
+            try
+            {
+                var watcher = new FileSystemWatcher(folder)
+                {
+                    IncludeSubdirectories = SubfoldersBox.IsChecked == true,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
+                };
+                _watchers.Add(watcher);
+                watcher.Created += MarkWatchDirty;
+                watcher.Deleted += MarkWatchDirty;
+                watcher.Renamed += MarkWatchDirty;
+                watcher.Error += (_, _) => Interlocked.Exchange(ref _watchDirty, 1);
+                watcher.EnableRaisingEvents = true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                AppLog.Write($"Browse could not watch {folder}: {e.Message}");
+            }
+        }
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(900);
+        timer.Tick += (_, _) =>
+        {
+            if (_folderScan is null && _fileActionPath is null && Interlocked.Exchange(ref _watchDirty, 0) != 0)
+            {
+                _ = ScanFolderAsync();
+            }
+        };
+        _watchTimer = timer;
+        timer.Start();
+    }
+
+    private void MarkWatchDirty(object sender, FileSystemEventArgs e) =>
+        Interlocked.Exchange(ref _watchDirty, 1);
+
+    private void StopWatching()
+    {
+        _watchTimer?.Stop();
+        _watchTimer = null;
+        foreach (var watcher in _watchers)
+        {
+            watcher.Dispose();
+        }
+        _watchers.Clear();
+        Interlocked.Exchange(ref _watchDirty, 0);
     }
 
     private void ReplaceBooks(IEnumerable<string> paths, string description, int? folderMatchCount = null)
@@ -259,10 +378,17 @@ public sealed partial class BrowseWindow : Window
 
     private BrowseCard NewCard(string path)
     {
-        var card = new BrowseCard(path) { CanChangeFile = !SamePath(path, _fileActionPath) };
+        var card = new BrowseCard(path)
+        {
+            CanChangeFile = !SamePath(path, _fileActionPath),
+            CatalogLabel = CatalogLabel(path),
+        };
         card.MarkBest(SamePath(path, _bestPath));
         return card;
     }
+
+    private string CatalogLabel(string path) => _folderIndex?.CatalogMatch(path) is { } book
+        ? $"{book.Title} · {book.Edition} · {book.BookType}" : "";
 
     private void ResetCardActions()
     {
@@ -901,13 +1027,14 @@ public sealed partial class BrowseWindow : Window
             }
             if (_cards.FirstOrDefault(current => SamePath(current.Path, source)) is { } changed)
             {
-                bool inScope = destination is not null && (_folder is null
-                    || BrowseFolderIndex.InScope(_folder, destination, SubfoldersBox.IsChecked == true));
+                bool inScope = destination is not null && (!HasFolderScope
+                    || (_watchedFolders ?? [_folder!]).Any(folder =>
+                        BrowseFolderIndex.InScope(folder, destination, SubfoldersBox.IsChecked == true)));
                 ReplaceCard(changed, inScope ? destination : null);
             }
             UpdateBestCards();
             ShowFileNotice(InfoBarSeverity.Success, recycle ? "Sent to Recycle Bin" : "File moved", destination ?? source);
-            if (_folder is not null)
+            if (HasFolderScope)
             {
                 _ = ScanFolderAsync(source, destination);
             }
@@ -995,25 +1122,62 @@ public sealed partial class BrowseWindow : Window
 
     private async void OnScopeChanged(object sender, RoutedEventArgs e)
     {
-        if (_folder is not null)
+        if (HasFolderScope)
         {
             ReplaceBooks([], "");
+            if (_watchedFolders is not null)
+            {
+                WatchCurrentFolders();
+            }
             await ScanFolderAsync();
         }
     }
 
-    private async void OnRefreshFolder(object sender, RoutedEventArgs e) => await ScanFolderAsync();
+    private async void OnRefreshFolder(object sender, RoutedEventArgs e)
+    {
+        if (_watchedFolders is not null)
+        {
+            WatchCurrentFolders();
+        }
+        await ScanFolderAsync();
+    }
 
     private string? SelectedExtension =>
         FileTypeBox.SelectedItem is string type && type != AllFileTypes ? type : null;
+
+    private string? SelectedEdition => (CatalogBox.SelectedItem as string) switch
+    {
+        AllBooks or null => null,
+        AllDndBooks => "",
+        string edition => edition,
+    };
+
+    private void UpdateCatalogOptions(string[] editions)
+    {
+        _updatingCatalog = true;
+        var previous = CatalogBox.SelectedItem as string;
+        CatalogBox.Visibility = editions.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        string[] items = [AllBooks, AllDndBooks, .. editions];
+        CatalogBox.ItemsSource = items;
+        CatalogBox.SelectedIndex = editions.Length == 0 ? 0 : Math.Max(0, Array.IndexOf(items, previous));
+        _updatingCatalog = false;
+    }
+
+    private async void OnCatalogChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_updatingCatalog && _folderIndex is not null)
+        {
+            await SearchFolderAsync();
+        }
+    }
 
     private string FolderScope => SubfoldersBox.IsChecked == true ? "Folder and subfolders" : "Selected folder only";
 
     private static string UnreadableFolders(BrowseFolderIndex index) => index.UnreadableFolders switch
     {
         0 => "",
-        1 => " · 1 subfolder could not be read",
-        _ => $" · {index.UnreadableFolders:N0} subfolders could not be read",
+        1 => " · 1 folder could not be read",
+        _ => $" · {index.UnreadableFolders:N0} folders could not be read",
     };
 
     private void CancelFolderWork()
@@ -1026,10 +1190,12 @@ public sealed partial class BrowseWindow : Window
 
     private async Task ScanFolderAsync(string? changedSource = null, string? destination = null)
     {
-        if (_folder is not { } folder)
+        if (!HasFolderScope)
         {
             return;
         }
+        string? folder = _folder;
+        var watched = _watchedFolders;
         var previous = _folderIndex;
         CancelFolderWork();
         _searchRequestedDuringScan = false;
@@ -1047,19 +1213,30 @@ public sealed partial class BrowseWindow : Window
         {
             var index = await Task.Run(() =>
             {
-                if (changedSource is null || previous is null)
+                BrowseFolderIndex index;
+                if (watched is not null)
                 {
-                    return BrowseFolderIndex.Scan(folder, recursive, extensions, scan.Token);
+                    index = BrowseFolderIndex.ScanWatched(watched, recursive, extensions, scan.Token);
                 }
-                string? replacement = destination is not null && extensions.Contains(Path.GetExtension(destination))
-                    && BrowseFolderIndex.InScope(folder, destination, recursive) ? destination : null;
-                return previous.WithFileChange(changedSource, replacement, scan.Token);
+                else if (changedSource is null || previous is null)
+                {
+                    index = BrowseFolderIndex.Scan(folder!, recursive, extensions, scan.Token);
+                }
+                else
+                {
+                    string? replacement = destination is not null && extensions.Contains(Path.GetExtension(destination))
+                        && BrowseFolderIndex.InScope(folder!, destination, recursive) ? destination : null;
+                    index = previous.WithFileChange(changedSource, replacement, scan.Token);
+                }
+                index.MatchCatalog(_core, scan.Token);
+                return index;
             });
             if (_folderScan != scan)
             {
                 return;
             }
             _folderIndex = index;
+            UpdateCatalogOptions(index.CatalogEditions);
             string[] fileTypes = [AllFileTypes, .. index.Extensions];
             int selectedType = extension is null ? 0 : Array.IndexOf(fileTypes, extension);
             FileTypeBox.ItemsSource = fileTypes;
@@ -1069,7 +1246,7 @@ public sealed partial class BrowseWindow : Window
             {
                 ReplaceBooks([], $"No {extension} files found. Choose another file type{UnreadableFolders(index)}");
             }
-            else if (_searchRequestedDuringScan || (changedSource is null && _hasSearchedFolder))
+            else if (_searchRequestedDuringScan || ((changedSource is null || watched is not null) && _hasSearchedFolder))
             {
                 if (selectedType >= 0)
                 {
@@ -1082,6 +1259,10 @@ public sealed partial class BrowseWindow : Window
             }
             else if (changedSource is not null)
             {
+                foreach (var card in _cards)
+                {
+                    card.CatalogLabel = CatalogLabel(card.Path);
+                }
                 if (_cards.Count != 0)
                 {
                     ShowStatus();
@@ -1096,7 +1277,7 @@ public sealed partial class BrowseWindow : Window
         catch (OperationCanceledException) when (scan.IsCancellationRequested)
         {
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or FolioCoreException)
         {
             if (_folderScan == scan)
             {
@@ -1115,7 +1296,7 @@ public sealed partial class BrowseWindow : Window
 
     private async Task SearchFolderAsync()
     {
-        if (_folder is null)
+        if (!HasFolderScope)
         {
             return;
         }
@@ -1136,7 +1317,7 @@ public sealed partial class BrowseWindow : Window
         _folderSearch?.Cancel();
         using var search = new CancellationTokenSource();
         _folderSearch = search;
-        var filter = new BrowseFolderFilter(SelectedExtension, WordsBox.Text, SpecificBox.Text);
+        var filter = new BrowseFolderFilter(SelectedExtension, WordsBox.Text, SpecificBox.Text, SelectedEdition);
         var hidden = new HashSet<string>(_hiddenPaths, StringComparer.OrdinalIgnoreCase);
         StatusText.Text = "Searching filenames…";
         try

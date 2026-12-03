@@ -41,6 +41,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="150" />
@@ -58,7 +59,7 @@
                     <CheckBox x:Name="SubfoldersBox" Content="Include subfolders" IsChecked="True"
                               Checked="OnScopeChanged" Unchecked="OnScopeChanged" />
                     <Button Content="Refresh" Click="OnRefreshFolder" ToolTipService.ToolTip="Scan for files added or removed since opening this folder" />
-                    <Button Content="Change folder…" Click="OnChangeFolder" />
+                    <Button x:Name="ChangeFolderButton" Content="Change folder…" Click="OnChangeFolder" />
                 </StackPanel>
             </Grid>
             <ComboBox x:Name="FileTypeBox" Grid.Row="1" Header="File type" HorizontalAlignment="Stretch" IsEnabled="False" />
@@ -67,6 +68,8 @@
             <TextBox x:Name="SpecificBox" Grid.Row="1" Grid.Column="2" Header="Specific string"
                      PlaceholderText="Exact phrase or pattern with * or ?" KeyDown="OnFilterKeyDown" />
             <Button Grid.Row="1" Grid.Column="3" Content="Search" Click="OnSearch" VerticalAlignment="Bottom" />
+            <ComboBox x:Name="CatalogBox" Grid.Row="2" Grid.ColumnSpan="4" Header="D&amp;D catalog"
+                      MinWidth="180" Visibility="Collapsed" SelectionChanged="OnCatalogChanged" />
         </Grid>
 
         <InfoBar x:Name="FileNotice" Grid.Row="2" IsOpen="False" IsClosable="True" Margin="16,0" />
@@ -105,6 +108,9 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="4" VerticalAlignment="Center">
                                 <TextBlock Text="{x:Bind Name}" Style="{StaticResource JupiterBodyStrongTextStyle}" TextWrapping="Wrap" />
+                                <TextBlock Text="{x:Bind CatalogLabel, Mode=OneWay}"
+                                           Visibility="{x:Bind CatalogVisibility, Mode=OneWay}"
+                                           Style="{StaticResource JupiterCaptionTextStyle}" TextWrapping="Wrap" />
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBlock Text="Best copy" Style="{StaticResource JupiterCaptionStrongTextStyle}"
                                                Visibility="{x:Bind BestVisibility, Mode=OneWay}" />

@@ -18,6 +18,7 @@ public sealed partial class SettingsWindow : Window
     private readonly MainWindow _main;
     private readonly AppSettings _settings = App.Current.Settings;
     private bool _loading = true;
+    private bool _closed;
 
     public SettingsWindow(MainWindow main)
     {
@@ -30,6 +31,7 @@ public sealed partial class SettingsWindow : Window
         ThemeControl.Service = App.Current.Theme;
         Closed += (_, _) =>
         {
+            _closed = true;
             App.Current.Accent.Detach(Root);
             App.Current.Theme.Detach(this);
         };
@@ -51,6 +53,7 @@ public sealed partial class SettingsWindow : Window
         TwoPagesSwitch.IsOn = _settings.TwoPages;
         ReopenSwitch.IsOn = _settings.ReopenLastBook;
         ReadScannedSwitch.IsOn = _settings.ReadScannedText;
+        ShowWatchFolders();
         _loading = false;
 
         // Standard 6.1: 720 × 720, minimum 560 × 480, centered on the main window's display.
@@ -81,6 +84,53 @@ public sealed partial class SettingsWindow : Window
                 ShowTextSize();
             }
         };
+    }
+
+    private void ShowWatchFolders(string? selected = null)
+    {
+        WatchFoldersBox.ItemsSource = _settings.WatchFolders.ToArray();
+        WatchFoldersBox.SelectedIndex = _settings.WatchFolders.Count == 0
+            ? -1 : Math.Max(0, _settings.WatchFolders.FindIndex(path => path.Equals(selected, StringComparison.OrdinalIgnoreCase)));
+        RemoveWatchFolder.IsEnabled = WatchFoldersBox.SelectedItem is string;
+    }
+
+    private void OnWatchFolderSelected(object sender, SelectionChangedEventArgs e) =>
+        RemoveWatchFolder.IsEnabled = WatchFoldersBox.SelectedItem is string;
+
+    private async void OnAddWatchFolder(object sender, RoutedEventArgs e)
+    {
+        AddWatchFolder.IsEnabled = false;
+        try
+        {
+            if (await _main.PickBrowseFolderAsync(AppWindow.Id, WatchFoldersBox.SelectedItem as string) is { } folder && !_closed)
+            {
+                folder = Path.TrimEndingDirectorySeparator(folder);
+                if (!_settings.WatchFolders.Contains(folder, StringComparer.OrdinalIgnoreCase))
+                {
+                    _settings.WatchFolders.Add(folder);
+                    _settings.Save();
+                    _main.OnWatchFoldersChanged();
+                }
+                ShowWatchFolders(folder);
+            }
+        }
+        finally
+        {
+            if (!_closed)
+            {
+                AddWatchFolder.IsEnabled = true;
+            }
+        }
+    }
+
+    private void OnRemoveWatchFolder(object sender, RoutedEventArgs e)
+    {
+        if (WatchFoldersBox.SelectedItem is string folder && _settings.WatchFolders.Remove(folder))
+        {
+            _settings.Save();
+            ShowWatchFolders();
+            _main.OnWatchFoldersChanged();
+        }
     }
 
     private void ShowTextSize()

@@ -3,6 +3,11 @@
 Folio is MIT-licensed (see LICENSE). It ships or is built from the following
 third-party components, each under its own license.
 
+- **D&D Collection Tracker catalog**, hematic (MIT). Folio embeds titles,
+  editions, book types and publication years from
+  <https://github.com/hematic/dnd-collection-tracker/blob/e00e4b7/data/catalog.json>.
+  The notice is installed as `licenses\dnd-catalog-LICENSE.txt`.
+
 ## Shipped as separate files
 
 - **PDFium** (pdfium-binaries release chromium/8076): Google and the PDFium

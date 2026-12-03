@@ -190,6 +190,22 @@ pub fn dispatch(core: &Core, req: messages::Request) -> messages::Response {
             }
             Err(e) => domain_error(id, &e),
         },
+        Some(C::MatchCatalog(request)) => {
+            let books = request
+                .paths
+                .into_iter()
+                .filter_map(|path| {
+                    let book = folio_core::dnd::match_path(&path)?;
+                    Some(messages::CatalogMatch {
+                        path,
+                        title: book.title.clone(),
+                        edition: book.edition.clone(),
+                        book_type: book.book_type.clone(),
+                    })
+                })
+                .collect();
+            ok(response::Result::CatalogMatches(messages::CatalogMatches { books }))
+        }
         Some(C::OcrPage(o)) => match core.ocr_page(o.book_id, o.page) {
             Ok(folio_core::OcrOutcome::OwnText) => {
                 ok(response::Result::Ocr(messages::OcrResult { own_text: true, ..Default::default() }))

@@ -25,6 +25,8 @@
 
   <ItemGroup>
     <Content Include="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(RepoRoot)core\domain\dnd-catalog-LICENSE.txt" Link="licenses\dnd-catalog-LICENSE.txt"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="Assets\reader\*" LogicalName="reader/%(Filename)%(Extension)" />
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>

@@ -1,5 +1,11 @@
 # Validation
 
+## 0.19.0 (3 December 2026) — Watched folders and D&D catalog
+
+- The release build passed 108 Rust tests and 43 C# binding checks. The latter cover overlapping watched roots, an unavailable root, and combining an edition filter with the usual Browse filters.
+- In a temporary profile, Browse showed books from two saved folders and their subfolders. Adding a sample PDF with an identifiable D&D title displayed the catalog filter and a labeled preview without pressing Refresh. Selecting its edition showed just that book. Moving the sample out of the watched folders restored the two ordinary books and hid the catalog filter.
+- The installer upgraded Folio 0.18.2 in place. Hashes of the existing settings and reading library matched before and after installation. The Start Menu shortcut launched Folio 0.19.0 and reopened the active PDF at its saved page. The configured D&D folder showed the three core rulebooks with their catalog edition and type.
+
 ## 0.18.2 (2 December 2026): Browse card actions
 
 - Release checks passed 104 core tests, 3 ABI tests and 41 managed checks. Five new managed checks cover hiding before the result cap, rejecting a move over an existing file, preserving file contents on move, and updating the cached folder scope after moves and removals.

@@ -17,6 +17,18 @@
                 <jupiter:AccentColorSetting x:Name="AccentControl" />
             </StackPanel>
 
+            <TextBlock Text="Watched folders" Style="{StaticResource JupiterSectionHeadingTextStyle}" Margin="0,32,0,12" />
+            <StackPanel Spacing="8">
+                <TextBlock Style="{StaticResource JupiterCaptionTextStyle}" TextWrapping="Wrap"
+                           Text="File &gt; Browse &gt; Watched folders shows books from these folders and their subfolders. It updates while that Browse view is open." />
+                <ComboBox x:Name="WatchFoldersBox" HorizontalAlignment="Stretch" SelectionChanged="OnWatchFolderSelected"
+                          AutomationProperties.Name="Saved folders" PlaceholderText="No watched folders" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="AddWatchFolder" Content="Add folder…" Click="OnAddWatchFolder" />
+                    <Button x:Name="RemoveWatchFolder" Content="Remove folder" Click="OnRemoveWatchFolder" IsEnabled="False" />
+                </StackPanel>
+            </StackPanel>
+
             <TextBlock Text="EPUB books" Style="{StaticResource JupiterSectionHeadingTextStyle}" Margin="0,32,0,12" />
             <StackPanel Spacing="16">
                 <StackPanel Spacing="4">

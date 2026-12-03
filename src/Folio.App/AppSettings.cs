@@ -45,6 +45,9 @@ public sealed class AppSettings : Jupiter.UI.IAccentPreferences, Jupiter.UI.IThe
     /// <summary>The shared Browse zoom, from 100% to 400% or native pixels.</summary>
     public string BrowseZoom { get; set; } = "1";
 
+    /// <summary>Folders saved for recursive Browse searches.</summary>
+    public List<string> WatchFolders { get; set; } = [];
+
     /// <summary>The file type last exported to ("md", "txt" or "docx"), offered first next time.</summary>
     public string ExportType { get; set; } = "md";
 
@@ -100,6 +103,9 @@ public sealed class AppSettings : Jupiter.UI.IAccentPreferences, Jupiter.UI.IThe
         }
         settings.ContentsPaneWidth = Math.Clamp(settings.ContentsPaneWidth, 240, 800);
         settings.OpenBooks ??= [];
+        settings.WatchFolders = (settings.WatchFolders ?? [])
+            .Where(path => !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (settings.LastBook is { } last)
         {
             if (settings.OpenBooks.Count == 0)

@@ -28,6 +28,7 @@
                     <MenuFlyoutItem x:Name="BrowseTypeItem" Text="Books of this type in this folder" Click="OnBrowseSameType" IsEnabled="False" />
                     <MenuFlyoutItem x:Name="BrowseNameItem" Text="Books with this name in this folder" Click="OnBrowseSameName" IsEnabled="False" />
                     <MenuFlyoutItem Text="Find books in a folder…" Click="OnBrowseFolder" />
+                    <MenuFlyoutItem Text="Watched folders" Click="OnBrowseWatchedFolders" />
                 </MenuFlyoutSubItem>
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem x:Name="CloseBookItem" Text="Close book" Click="OnCloseBook" IsEnabled="False" KeyboardAcceleratorTextOverride="Ctrl+W" />

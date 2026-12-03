@@ -1,9 +1,11 @@
 using System.IO.Enumeration;
 using System.Runtime.InteropServices;
+using Jupiter.Folio.Interop;
+using Jupiter.Folio.Interop.Messages;
 
 namespace Jupiter.Folio.App;
 
-internal sealed record BrowseFolderFilter(string? Extension, string AnyWords, string SpecificString);
+internal sealed record BrowseFolderFilter(string? Extension, string AnyWords, string SpecificString, string? Edition = null);
 
 internal sealed record BrowseFolderMatches(IReadOnlyList<string> Paths, int Count);
 
@@ -11,6 +13,7 @@ internal sealed record BrowseFolderMatches(IReadOnlyList<string> Paths, int Coun
 internal sealed partial class BrowseFolderIndex
 {
     private readonly List<string> _paths;
+    private readonly Dictionary<string, CatalogMatch> _catalog = new(StringComparer.OrdinalIgnoreCase);
 
     private BrowseFolderIndex(List<string> paths, string[] extensions, int unreadableFolders)
     {
@@ -22,6 +25,47 @@ internal sealed partial class BrowseFolderIndex
     public IReadOnlyList<string> Extensions { get; }
     public int UnreadableFolders { get; }
     public int Count => _paths.Count;
+
+    public CatalogMatch? CatalogMatch(string path) => _catalog.GetValueOrDefault(path);
+
+    public string[] CatalogEditions => _catalog.Values.Select(book => book.Edition)
+        .Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+
+    public void MatchCatalog(FolioCore core, CancellationToken cancellation)
+    {
+        foreach (string[] batch in _paths.Chunk(256))
+        {
+            cancellation.ThrowIfCancellationRequested();
+            foreach (CatalogMatch book in core.MatchCatalog(batch))
+            {
+                _catalog.Add(book.Path, book);
+            }
+        }
+    }
+
+    public static BrowseFolderIndex ScanWatched(IReadOnlyList<string> folders, bool recursive, IReadOnlySet<string> readable,
+        CancellationToken cancellation)
+    {
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var extensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int unreadable = 0;
+        foreach (string folder in folders)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            try
+            {
+                var index = Scan(folder, recursive, readable, cancellation);
+                paths.UnionWith(index._paths);
+                extensions.UnionWith(index.Extensions);
+                unreadable += index.UnreadableFolders;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                unreadable++;
+            }
+        }
+        return new BrowseFolderIndex([.. paths], extensions.Order(StringComparer.OrdinalIgnoreCase).ToArray(), unreadable);
+    }
 
     public static BrowseFolderIndex Scan(string folder, bool recursive, IReadOnlySet<string> readable, CancellationToken cancellation)
     {
@@ -113,6 +157,11 @@ internal sealed partial class BrowseFolderIndex
             }
             var name = Path.GetFileName(path.AsSpan());
             if (filter.Extension is { } extension && !Path.GetExtension(name).Equals(extension, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            if (filter.Edition is { } edition && (!_catalog.TryGetValue(path, out var book)
+                || (edition.Length > 0 && book.Edition != edition)))
             {
                 continue;
             }

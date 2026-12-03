@@ -10,6 +10,7 @@
 
 pub mod book;
 pub mod browse;
+pub mod dnd;
 pub mod drm;
 pub mod epub;
 pub mod export;
