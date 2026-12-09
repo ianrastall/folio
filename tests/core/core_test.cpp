@@ -1,0 +1,173 @@
+// The Rust core seen from C++ through core.h and core.hpp, as the view models use it.
+// FOLIO_FIXTURES names the folder `folio-cli fixtures` wrote; FOLIO_TEST_PDFIUM names pdfium.dll.
+
+#include <folio/core.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace {
+
+std::string environment(const char* name)
+{
+    char* value = nullptr;
+    std::size_t size = 0;
+    REQUIRE(_dupenv_s(&value, &size, name) == 0);
+    REQUIRE(value != nullptr);
+    std::string result(value);
+    std::free(value);
+    return result;
+}
+
+std::filesystem::path fixture(const char* name)
+{
+    return std::filesystem::path(environment("FOLIO_FIXTURES")) / name;
+}
+
+std::string pdfium()
+{
+    return environment("FOLIO_TEST_PDFIUM");
+}
+
+std::string utf8(const std::filesystem::path& path)
+{
+    const auto text = path.u8string();
+    return {text.begin(), text.end()};
+}
+
+struct DataFolder {
+    std::filesystem::path path;
+
+    explicit DataFolder(const char* name)
+        : path(std::filesystem::temp_directory_path() / name)
+    {
+        std::filesystem::remove_all(path);
+        std::filesystem::create_directories(path);
+    }
+
+    ~DataFolder() { std::filesystem::remove_all(path); }
+};
+
+}
+
+// The C structs must match their #[repr(C)] twins in core/bridge; bridge tests assert the same numbers.
+static_assert(sizeof(fc_str) == 16);
+static_assert(offsetof(fc_toc_entry, target_index) == 24 && sizeof(fc_toc_entry) == 48);
+static_assert(offsetof(fc_book_info, pages) == 112 && offsetof(fc_book_info, position) == 168);
+static_assert(offsetof(fc_book_info, ocr_available) == 203 && sizeof(fc_book_info) == 208);
+static_assert(offsetof(fc_recent_book, progress) == 80 && sizeof(fc_recent_book) == 104);
+static_assert(sizeof(fc_page_hit) == 32 && sizeof(fc_selection) == 32);
+
+TEST_CASE("the core reports the project version")
+{
+    CHECK(folio::core::version() == FOLIO_PROJECT_VERSION);
+}
+
+TEST_CASE("the format list names every format with its extensions")
+{
+    const auto formats = folio::core::formats();
+    REQUIRE(formats);
+    CHECK(formats->size() >= 16);
+    const auto pdf = std::ranges::find(*formats, std::string("pdf"), &folio::core::Format::key);
+    REQUIRE(pdf != formats->end());
+    CHECK(pdf->name == "PDF");
+    CHECK(pdf->layout == folio::core::Layout::Paged);
+    CHECK(pdf->extensions == std::vector<std::string>{"pdf"});
+}
+
+TEST_CASE("an EPUB opens, serves its files and keeps its place")
+{
+    const DataFolder data("folio-core-test-epub");
+    auto core = folio::core::Core::create(utf8(data.path), pdfium(), "");
+    REQUIRE(core);
+    const std::string path = utf8(fixture("sample.epub"));
+
+    auto book = core->openBook(path);
+    REQUIRE(book);
+    CHECK(book->formatName == "EPUB");
+    CHECK(book->layout == folio::core::Layout::Reflowable);
+    CHECK_FALSE(book->spine.empty());
+    CHECK_FALSE(book->toc.empty());
+    CHECK_FALSE(book->position);
+
+    const auto chapter = core->readResource(book->id, book->spine.front().path);
+    REQUIRE(chapter);
+    CHECK(chapter->mediaType.find("html") != std::string::npos);
+    CHECK_FALSE(chapter->data.empty());
+
+    REQUIRE(core->savePosition(book->id, {1, 0.25, 0.5, 0}));
+    REQUIRE(core->closeBook(book->id));
+
+    const auto recent = core->recent(10);
+    REQUIRE(recent);
+    REQUIRE(recent->books.size() == 1);
+    CHECK(recent->books.front().path == path);
+    CHECK(recent->books.front().progress == 0.5);
+
+    const auto again = core->openBook(path);
+    REQUIRE(again);
+    REQUIRE(again->position);
+    CHECK(again->position->index == 1);
+    CHECK(core->clearRecent());
+}
+
+TEST_CASE("failures carry their kind, message and DRM scheme")
+{
+    const DataFolder data("folio-core-test-errors");
+    auto core = folio::core::Core::create(utf8(data.path), pdfium(), "");
+    REQUIRE(core);
+
+    const auto missing = core->openBook(utf8(data.path / "missing.pdf"));
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error().kind == folio::core::ErrorKind::NotFound);
+    CHECK_FALSE(missing.error().message.empty());
+
+    const auto locked = core->openBook(utf8(fixture("drm.epub")));
+    REQUIRE_FALSE(locked);
+    CHECK(locked.error().kind == folio::core::ErrorKind::Drm);
+    CHECK(locked.error().drm == folio::core::Drm::Adobe);
+
+    CHECK_FALSE(folio::core::Core::create("", pdfium(), ""));
+}
+
+TEST_CASE("a PDF page renders into a padded image and its text is found")
+{
+    const DataFolder data("folio-core-test-pdf");
+    auto core = folio::core::Core::create(utf8(data.path), pdfium(), "");
+    REQUIRE(core);
+    const auto book = core->openBook(utf8(fixture("sample.pdf")), true);
+    REQUIRE(book);
+    REQUIRE(book->layout == folio::core::Layout::Paged);
+    REQUIRE(book->pages.size() == 3);
+    CHECK(book->searchable);
+
+    constexpr std::uint32_t width = 200;
+    constexpr std::uint32_t height = 260;
+    constexpr std::size_t stride = 1024;
+    std::vector<std::uint8_t> pixels(stride * height, 0x5a);
+    REQUIRE(core->renderPage(book->id, 0, width, height, pixels.data(), stride));
+    bool opaque = true;
+    bool paddingKept = true;
+    for (std::size_t y = 0; y < height; ++y) {
+        for (std::size_t x = 0; x < width; ++x) {
+            opaque = opaque && pixels[y * stride + x * 4 + 3] == 0xff;
+        }
+        for (std::size_t x = width * 4; x < stride; ++x) {
+            paddingKept = paddingKept && pixels[y * stride + x] == 0x5a;
+        }
+    }
+    CHECK(opaque);
+    CHECK(paddingKept);
+
+    const auto hits = core->searchPage(book->id, 0, "page");
+    REQUIRE(hits);
+    REQUIRE_FALSE(hits->empty());
+    CHECK_FALSE(hits->front().rects.empty());
+    CHECK_FALSE(core->renderPage(book->id, 99, width, height, pixels.data(), stride));
+}

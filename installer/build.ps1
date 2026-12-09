@@ -9,7 +9,13 @@ $build = Join-Path $root "build\$Preset"
 
 & (Join-Path (Get-TitaniaUiRoot $build) 'tools\Build-TitaniaInstaller.ps1') @App `
     -BuildDir $build `
-    -Files @('Folio.exe', 'folio-cli.exe') `
+    -Files @('Folio.exe', 'folio-cli.exe', 'pdfium.dll') `
     -SetupIcon (Join-Path $root 'app\resources\app.ico') `
     -OutputDir (Join-Path $root 'build\installer') `
-    -Notices @((Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD_PARTY.md'))
+    -Notices @(
+        (Join-Path $root 'LICENSE'),
+        (Join-Path $root 'THIRD_PARTY.md'),
+        (Join-Path $build 'licenses\pdfium-licenses.txt'),
+        (Join-Path $root 'third_party\licenses\unrar-license.txt'),
+        (Join-Path $root 'core\domain\dnd-catalog-LICENSE.txt')
+    )

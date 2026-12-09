@@ -1,0 +1,33 @@
+[package]
+name = "folio_core"
+description = "Folio's domain core: the library of books and saved positions, EPUB reading and PDF rendering through PDFium."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+libloading.workspace = true
+roxmltree.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+chardetng.workspace = true
+encoding_rs.workspace = true
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+image.workspace = true
+pulldown-cmark.workspace = true
+sevenz-rust2.workspace = true
+tar.workspace = true
+unrar.workspace = true
+djvu-rs.workspace = true
+fast_image_resize.workspace = true
+tiff.workspace = true
+libchm.workspace = true
+ttf-parser.workspace = true
+windows.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

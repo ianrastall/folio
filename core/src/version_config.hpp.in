@@ -1,3 +1,0 @@
-#pragma once
-
-#define FOLIO_PROJECT_VERSION "@PROJECT_VERSION@"

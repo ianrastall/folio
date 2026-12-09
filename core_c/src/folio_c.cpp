@@ -1,6 +1,6 @@
 #include <folio_c.h>
 
-#include <folio/version.hpp>
+#include <folio/core.hpp>
 
 #include <cstring>
 
@@ -34,7 +34,7 @@ folio_status FOLIO_CALL folio_get_version(char* buffer, size_t capacity, size_t*
         return fail(FOLIO_INVALID_ARGUMENT, "Provide a size output and a valid buffer or zero capacity.");
     }
 
-    const auto version = folio::version();
+    const auto version = folio::core::version();
     *required = version.size() + 1;
     if (!buffer) {
         return FOLIO_OK;
