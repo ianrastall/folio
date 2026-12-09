@@ -2,6 +2,10 @@
 
 Porting Jupiter Folio (`D:\jupiter\folio`, 0.20.1) to Titania. The plan, decisions and phases are in [docs/port-plan.md](docs/port-plan.md).
 
+## 9 December 2026 · 0.21.1
+
+- The Contents and Search panes have no close button: View > Contents (Ctrl+B) and View > Search show and hide them, like any sidebar. Their ADS dock widgets are not closable, and the dock manager hides disabled title-bar buttons. Book tabs keep theirs. The smoke test checks both panes and that View hides and shows Contents.
+
 ## 8 December 2026 · 0.21.0 · phase 6, finish
 
 The port is complete: the Titania Folio does what Jupiter Folio 0.20.1 did, on the Titania stack.

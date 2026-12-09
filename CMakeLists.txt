@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(Folio VERSION 0.21.0 LANGUAGES C CXX)
+project(Folio VERSION 0.21.1 LANGUAGES C CXX)
 
 # titania-ui at a pinned tag from GitHub. Set FETCHCONTENT_SOURCE_DIR_TITANIA_UI in a
 # user preset to build against a working copy instead. SOURCE_SUBDIR only populates it here, so the

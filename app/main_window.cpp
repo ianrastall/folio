@@ -57,6 +57,8 @@ ads::CDockWidget* dock(ads::CDockManager& manager, const char* name, const QStri
 {
     auto* panel = new ads::CDockWidget(&manager, title);
     panel->setObjectName(QString::fromLatin1(name));
+    // Panes are shown and hidden from the View menu, like any sidebar; they have no close button.
+    panel->setFeature(ads::CDockWidget::DockWidgetClosable, false);
     content->setBackgroundRole(QPalette::Base);
     content->setAutoFillBackground(true);
     panel->setWidget(content, ads::CDockWidget::ForceNoScrollArea);
@@ -100,6 +102,8 @@ folio::ui::MainWindow::MainWindow(MainViewModel& viewModel, QWidget* parent)
     setMinimumSize(800, 500);
     setAcceptDrops(true);
 
+    // A pane's title bar shows no close button it cannot use (the panes are not closable).
+    ads::CDockManager::setConfigFlag(ads::CDockManager::DockAreaHideDisabledButtons, true);
     docks_ = new ads::CDockManager(this);
     docks_->setCentralWidget(dock(*docks_, "books", QStringLiteral("Books"), buildCentral()));
     buildDocks();
@@ -1216,6 +1220,21 @@ bool folio::ui::MainWindow::smokeTest()
             }
             keys.insert(key.toString(QKeySequence::PortableText));
         }
+    }
+    // The side panes have no close button, and View still hides and shows them.
+    for (ads::CDockWidget* pane : {contentsDock_, searchDock_}) {
+        if (pane->features().testFlag(ads::CDockWidget::DockWidgetClosable)) {
+            std::fprintf(stderr, "The %s pane has a close button\n", qPrintable(pane->objectName()));
+            return false;
+        }
+    }
+    const bool contentsShown = !contentsDock_->isClosed();
+    contentsDock_->toggleViewAction()->trigger();
+    const bool hidden = contentsDock_->isClosed() == contentsShown;
+    contentsDock_->toggleViewAction()->trigger();
+    if (!hidden || contentsDock_->isClosed() != !contentsShown) {
+        std::fprintf(stderr, "View > Contents did not hide and show the pane\n");
+        return false;
     }
     fillRecentMenu();
     showSettings();

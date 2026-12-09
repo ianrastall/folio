@@ -386,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "folio-cli"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "clap",
  "flate2",
@@ -395,7 +395,7 @@ dependencies = [
 
 [[package]]
 name = "folio_bridge"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "folio_core",
  "tempfile",
@@ -403,7 +403,7 @@ dependencies = [
 
 [[package]]
 name = "folio_core"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "base64",
  "chardetng",
