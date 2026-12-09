@@ -16,9 +16,9 @@ Porting Jupiter Folio (`D:\jupiter\folio`, 0.20.1) to Titania. The plan, decisio
 
 Both presets: 10 of 10 pass. `cli.fixtures` writes the generated test books that `core.cpp` opens. `core.rust` (105 core tests, 6 bridge tests, with PDFium), `core.lint.clippy` and `core.lint.format` run Cargo under a shared resource lock.
 
-### Not done
+### Delivery
 
-- `installer\test.ps1` and the install on Ian's machine: Jupiter Folio 0.17.0 is installed in `%LOCALAPPDATA%\Programs\Folio` with the Start shortcut `Folio`, which Titania Folio also uses. It has to be uninstalled first (its data in `%LOCALAPPDATA%\folio` stays).
+Ian uninstalled Jupiter Folio 0.17.0 (its data in `%LOCALAPPDATA%\folio` remains, for the phase 2 import). `installer\test.ps1` passed: Start shortcut and AppUserModelID `Titania.Folio`, smoke test without the Qt SDK, `folio-cli 0.21.0`, uninstall. `FolioSetup.exe` 0.21.0 then installed into `%LOCALAPPDATA%\Programs\Folio` and Folio started from its Start shortcut.
 
 ## Performance
 
