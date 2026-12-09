@@ -5,6 +5,7 @@ add_library(viewmodels STATIC
     include/folio/item_models.hpp
     include/folio/jupiter_import.hpp
     include/folio/main_view_model.hpp
+    include/folio/ocr_reader.hpp
     include/folio/page_layout.hpp
     include/folio/reading_settings.hpp
     include/folio/reflowable_reader.hpp
@@ -15,6 +16,7 @@ add_library(viewmodels STATIC
     src/item_models.cpp
     src/jupiter_import.cpp
     src/main_view_model.cpp
+    src/ocr_reader.cpp
     src/page_layout.cpp
     src/reading_settings.cpp
     src/reflowable_reader.cpp

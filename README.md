@@ -23,4 +23,6 @@ ctest --preset windows-msvc-release
 .\installer\test.ps1
 ```
 
+Configure fetches PDFium and Tesseract (pinned by SHA-256) into `build`. Unpacking Tesseract needs 7-Zip and GNU `strip` from MSYS2; set `FOLIO_7ZIP` or `FOLIO_STRIP` if they are not on `PATH` or in their usual folders.
+
 `build\windows-msvc-release\bin` holds the app, the CLI, the C ABI DLL and the tests. Setup is written to `build\installer\FolioSetup.exe`. See [architecture](docs/architecture.md), [handoff](HANDOFF.md) and [third-party dependencies](THIRD_PARTY.md). Folio is licensed under the [MIT License](LICENSE).

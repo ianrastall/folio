@@ -3,10 +3,12 @@
 #include "message_strip.hpp"
 #include "page_view.hpp"
 #include "reflowable_view.hpp"
+#include "shell.hpp"
 #include "panes.hpp"
 
 #include <folio/chapter_layout.hpp>
 #include <folio/main_view_model.hpp>
+#include <folio/ocr_reader.hpp>
 #include <folio/page_layout.hpp>
 #include <folio/reading_settings.hpp>
 
@@ -121,14 +123,31 @@ folio::ui::MainWindow::MainWindow(MainViewModel& viewModel, QWidget* parent)
     connect(&viewModel_, &MainViewModel::problem, this,
         [this](const QString& title, const QString& message) { problem_->show(title, message); });
     connect(&viewModel_, &MainViewModel::reopenSkipped, this, [this](int count) {
-        notice_->show(QStringLiteral("Books not reopened"),
+        showNotice(QStringLiteral("Books not reopened"),
             QStringLiteral("Folio closed while reopening %1 last time, so they were left closed this time.")
                 .arg(count == 1 ? QStringLiteral("a book") : QStringLiteral("%1 books").arg(count)),
-            QStringLiteral("Reopen"));
+            QStringLiteral("Reopen"), [this] { viewModel_.reopenSkippedBooks(); });
     });
     connect(notice_, &MessageStrip::actionClicked, this, [this] {
         notice_->hide();
-        viewModel_.reopenSkippedBooks();
+        if (const auto action = std::exchange(noticeAction_, {})) {
+            action();
+        }
+    });
+    connect(&viewModel_, &MainViewModel::exportStarted, this, [this](const QString& path) {
+        showNotice(QStringLiteral("Exporting"), QStringLiteral("Writing %1\u2026").arg(QFileInfo(path).fileName()));
+        updateActions();
+    });
+    connect(&viewModel_, &MainViewModel::exported, this, [this](const QString& title, const QString& path) {
+        showNotice(QStringLiteral("Exported"),
+            QStringLiteral("%1 was saved as %2.").arg(title, QFileInfo(path).fileName()),
+            QStringLiteral("Show in folder"), [path] { showInFolder(path); });
+        updateActions();
+    });
+    connect(&viewModel_, &MainViewModel::exportFailed, this, [this](const QString& path, const QString& message) {
+        notice_->hide();
+        problem_->show(QStringLiteral("Not exported"), QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), message));
+        updateActions();
     });
     connect(&viewModel_, &MainViewModel::recentChanged, this, [this] {
         const bool any = viewModel_.recentBooks()->rowCount() > 0;
@@ -285,6 +304,9 @@ void folio::ui::MainWindow::buildMenus()
     connect(open, &QAction::triggered, this, &MainWindow::openFiles);
     recentMenu_ = file->addMenu(QStringLiteral("Open recent"));
     connect(recentMenu_, &QMenu::aboutToShow, this, &MainWindow::fillRecentMenu);
+    export_ = file->addAction(QStringLiteral("Export\u2026"));
+    export_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
+    connect(export_, &QAction::triggered, this, &MainWindow::exportBook);
     file->addSeparator();
     closeBook_ = file->addAction(QStringLiteral("Close book"));
     closeBook_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_W));
@@ -441,6 +463,14 @@ void folio::ui::MainWindow::buildMenus()
     goToPage_ = bookMenu->addAction(QStringLiteral("Go to page…"));
     goToPage_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_G));
     connect(goToPage_, &QAction::triggered, this, &MainWindow::goToPage);
+    bookMenu->addSeparator();
+    readAll_ = bookMenu->addAction(QStringLiteral("Read text of all pages"));
+    readAll_->setCheckable(true);
+    connect(readAll_, &QAction::triggered, this, [this](bool on) {
+        if (BookViewModel* current = book(); current && current->ocr()) {
+            current->ocr()->setReadingAll(on);
+        }
+    });
 
     QMenu* help = menuBar()->addMenu(QStringLiteral("&Help"));
     QAction* about = help->addAction(QStringLiteral("&About %1").arg(titania::identity().name));
@@ -497,6 +527,46 @@ void folio::ui::MainWindow::goToPage()
     }
 }
 
+void folio::ui::MainWindow::exportBook()
+{
+    BookViewModel* current = book();
+    if (!current || current->state() != BookViewModel::State::Open || viewModel_.isExporting(*current)) {
+        return;
+    }
+    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Export"), viewModel_.exportPath(*current),
+        viewModel_.exportFilter());
+    if (!path.isEmpty()) {
+        viewModel_.exportBook(*current, path);
+    }
+}
+
+void folio::ui::MainWindow::watchOcr(BookViewModel* tab)
+{
+    OcrReader* ocr = tab->ocr();
+    if (!ocr || ocr->property("watched").toBool()) {
+        return;
+    }
+    ocr->setProperty("watched", true);
+    connect(ocr, &OcrReader::changed, this, [this, tab] {
+        if (tab == book()) {
+            updateActions();
+        }
+    });
+    connect(ocr, &OcrReader::unavailable, this, [this](const QString& message) {
+        if (!ocrProblemShown_) {
+            ocrProblemShown_ = true;
+            problem_->show(QStringLiteral("Scanned pages cannot be read"), message);
+        }
+    });
+}
+
+void folio::ui::MainWindow::showNotice(
+    const QString& title, const QString& text, const QString& actionText, std::function<void()> action)
+{
+    noticeAction_ = std::move(action);
+    notice_->show(title, text, noticeAction_ ? actionText : QString());
+}
+
 void folio::ui::MainWindow::toggleFullScreen()
 {
     if (isFullScreen()) {
@@ -526,6 +596,8 @@ void folio::ui::MainWindow::insertTab(int index)
             updatePlace();
         }
     });
+    connect(tab, &BookViewModel::stateChanged, this, [this, tab] { watchOcr(tab); });
+    watchOcr(tab);
     connect(tab, &BookViewModel::layoutChanged, this, [this, tab] {
         if (tab == book()) {
             updateActions();
@@ -629,6 +701,10 @@ void folio::ui::MainWindow::updateActions()
         action->setEnabled(paged || reflowable);
     }
     goToPage_->setEnabled(paged);
+    export_->setEnabled(open && !viewModel_.isExporting(*current));
+    const OcrReader* ocr = open ? current->ocr() : nullptr;
+    readAll_->setEnabled(ocr && !ocr->stopped());
+    readAll_->setChecked(ocr && ocr->readingAll());
     const ReadingSettings& reading = *viewModel_.readingSettings();
     const double zoom = paged ? current->zoom() : -100;
     actualSize_->setChecked(paged ? zoom == PageLayout::actualSize
@@ -646,7 +722,11 @@ void folio::ui::MainWindow::updatePlace()
     const bool open = current && current->state() == BookViewModel::State::Open;
     const bool paged = open && current->isPaged();
     const bool reflowable = open && current->reflowable();
-    location_->setText(open ? current->location() : QString());
+    QString location = open ? current->location() : QString();
+    if (const OcrReader* ocr = open ? current->ocr() : nullptr; ocr && !ocr->status().isEmpty()) {
+        location = location.isEmpty() ? ocr->status() : QStringLiteral("%1 \u00b7 %2").arg(location, ocr->status());
+    }
+    location_->setText(location);
     if (paged) {
         zoom_->setText(zoomText(current->zoom(), current->effectiveScale()));
     } else if (reflowable) {
@@ -694,6 +774,10 @@ void folio::ui::MainWindow::showSettings()
         connect(reopen, &QCheckBox::toggled, &viewModel_, &MainViewModel::setReopenBooks);
         QVBoxLayout* reading = settings_->addSection(QStringLiteral("Reading"));
         reading->addWidget(reopen);
+        auto* scanned = new QCheckBox(QStringLiteral("Read the text of scanned pages as they are shown"), settings_);
+        scanned->setChecked(viewModel_.readingSettings()->readScannedText());
+        connect(scanned, &QCheckBox::toggled, viewModel_.readingSettings(), &ReadingSettings::setReadScannedText);
+        reading->addWidget(scanned);
         reading->addWidget(buildReflowableSettings(settings_));
     }
     settings_->present();

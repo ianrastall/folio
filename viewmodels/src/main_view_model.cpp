@@ -7,6 +7,7 @@
 #include <QSettings>
 
 #include <algorithm>
+#include <array>
 
 namespace {
 
@@ -356,4 +357,112 @@ bool folio::MainViewModel::reopenBooks() const
 void folio::MainViewModel::setReopenBooks(bool on)
 {
     QSettings().setValue(keys::reopenBooks, on);
+}
+
+namespace {
+
+struct ExportType {
+    folio::core::ExportFormat format;
+    QLatin1StringView extension;
+    QLatin1StringView name;
+};
+
+constexpr std::array exportTypes{
+    ExportType{folio::core::ExportFormat::Markdown, QLatin1StringView("md"), QLatin1StringView("Markdown")},
+    ExportType{folio::core::ExportFormat::Text, QLatin1StringView("txt"), QLatin1StringView("Plain text")},
+    ExportType{folio::core::ExportFormat::Word, QLatin1StringView("docx"), QLatin1StringView("Word document")},
+};
+
+const ExportType& lastExportType()
+{
+    const QString last = QSettings().value(folio::keys::exportType).toString();
+    for (const auto& type : exportTypes) {
+        if (last == type.extension) {
+            return type;
+        }
+    }
+    return exportTypes.front();
+}
+
+// A title as a file name: characters Windows does not allow become spaces.
+QString safeFileName(QString name)
+{
+    static const QString forbidden = QStringLiteral("<>:\"/\\|?*");
+    for (QChar& c : name) {
+        if (forbidden.contains(c) || c.unicode() < 32) {
+            c = QLatin1Char(' ');
+        }
+    }
+    name = name.simplified();
+    while (name.endsWith(QLatin1Char('.'))) {
+        name.chop(1);
+    }
+    return name.left(150).trimmed();
+}
+
+}
+
+QString folio::MainViewModel::exportFilter() const
+{
+    const ExportType& last = lastExportType();
+    QStringList filters{QStringLiteral("%1 (*.%2)").arg(last.name, last.extension)};
+    for (const auto& type : exportTypes) {
+        if (&type != &last) {
+            filters << QStringLiteral("%1 (*.%2)").arg(type.name, type.extension);
+        }
+    }
+    return filters.join(QStringLiteral(";;"));
+}
+
+QString folio::MainViewModel::exportPath(const BookViewModel& book) const
+{
+    const QFileInfo file(book.path());
+    QString name = safeFileName(book.title());
+    if (name.isEmpty()) {
+        name = file.completeBaseName();
+    }
+    return QDir(file.absolutePath()).filePath(name + QLatin1Char('.') + lastExportType().extension);
+}
+
+bool folio::MainViewModel::isExporting(const BookViewModel& book) const
+{
+    return exporting_.contains(book.id());
+}
+
+void folio::MainViewModel::exportBook(BookViewModel& book, QString path)
+{
+    if (book.state() != BookViewModel::State::Open || isExporting(book) || path.isEmpty()) {
+        return;
+    }
+    const QString extension = QFileInfo(path).suffix().toLower();
+    const ExportType* chosen = nullptr;
+    for (const auto& type : exportTypes) {
+        if (extension == type.extension) {
+            chosen = &type;
+        }
+    }
+    if (!chosen) {
+        chosen = &lastExportType();
+        path += QLatin1Char('.') + chosen->extension;
+    }
+    QSettings().setValue(keys::exportType, QString(chosen->extension));
+    path = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
+    const std::uint64_t id = book.id();
+    exporting_.insert(id);
+    emit exportStarted(path);
+    if (!exports_) {
+        exports_ = std::make_unique<DetachedQueue>(this);
+    }
+    exports_->submit([this, core = host_.core(), id, format = chosen->format, path, title = book.title()](
+                         const DetachedQueue::Deliver& deliver) {
+        auto result = core->exportBook(id, format, utf8(path));
+        deliver([this, id, path, title, result = std::move(result)] {
+            exporting_.erase(id);
+            if (result) {
+                emit exported(title, path);
+            } else {
+                emit exportFailed(path, qt(result.error().message));
+            }
+        });
+    });
 }

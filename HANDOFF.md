@@ -2,6 +2,24 @@
 
 Porting Jupiter Folio (`D:\jupiter\folio`, 0.20.1) to Titania. The plan, decisions and phases are in [docs/port-plan.md](docs/port-plan.md).
 
+## 8 December 2026 · 0.21.0 · phase 4, OCR and export
+
+- Scanned pages (PDF pages without text, DjVu without a text layer, comics, TIFF and pictures) are read by OCR in the background, as in Jupiter: once the reader has stayed on a page for 0.8 s, that page, the next two and the one before are read, one at a time. The core's cascade is unchanged (Windows OCR and Tesseract, disputed words re-read at twice the size with the best English model) and keeps each page's reading, so a page is read once. Read text of all pages (Book menu) reads the whole book from the reader's place on. The status bar says "Reading text on page 12…" or "Reading text: 40 of 179 pages". Settings > Reading turns the reading as you go off. If no engine can run, a strip says so once and nothing more is read.
+- Pages are read on a worker that is never joined (`DetachedQueue`), so closing a tab or quitting Folio never waits for a page being read; the page finishes on its own and its reading is kept.
+- File > Export… (Ctrl+E) writes the book's text as Markdown, plain text or Word, offered in the book's folder under its title, with the type used last first. Without an extension the type used last is added. A strip says when it is written, with Show in folder (the shell selects the file), or why not.
+- The core bridge gains `fc_ocr_page` and `fc_export_book`.
+- Tesseract 5.4.0 (UB Mannheim build) and its English models are fetched at configure by `cmake/Fetch-Tesseract.ps1`, moved from Jupiter with the same pins, into `build\tesseract`, and copied to `bin\tesseract`. Setup installs the folder and the licences of the DLLs Tesseract loads in `licenses\tesseract`. Unpacking needs 7-Zip and MSYS2's `strip`.
+- titania-ui 0.4.0 (local, tagged, not pushed): Setup's `-Files` may name a folder of `bin`, installed at the same relative path, and `-Notices` a folder of licences. Folio pins v0.4.0; until the tag is on GitHub, configure with `-DFETCHCONTENT_SOURCE_DIR_TITANIA_UI=D:/titania/titania-ui`.
+- The core still starts `tesseract.exe` itself, as in Jupiter: it is a step of the OCR algorithm, isolated in a process so a crash in it cannot reach the app. The stack standard puts child processes in `services`; a proposed change to the standard is pending Ian's decision.
+
+### Tests
+
+Both presets: 10 of 10 pass. `core.rust` now runs the OCR test with the bundled Tesseract. `core.cpp` adds the OCR outcome of a page with its own text and export of the EPUB and PDF fixtures in all three types. `viewmodels.main` (16 cases) adds a picture of a page opened as a book, read by OCR through `OcrReader` and found by search, its export as text, and export by extension with the type remembered and a failure reported.
+
+### Delivery
+
+`installer\test.ps1` passed (the installed app runs its smoke test without the Qt SDK on PATH). The phase 3 install was removed, then `FolioSetup.exe` (37.3 MB, larger by the Tesseract folder) installed silently with `tesseract\bin\tesseract.exe` and 26 licences in `licenses\tesseract`. The installed CLI read page 8 of the scanned DjVu (644 words, a page of notation) in 10.7 s, and Folio started from the Start shortcut and reopened the last session.
+
 ## 8 December 2026 · 0.21.0 · phase 3, reflowable books
 
 - Reflowable books (EPUB, and the formats the core serves the same way: Kindle, Word, OpenDocument, RTF, CHM, FB2, plain text, HTML and Markdown; the MOBI, DOCX, ODT, RTF and EPUB 2 fixtures were laid out) are laid out by litehtml 0.10 (vcpkg, with gumbo; both static) and drawn with `QPainter`. No web view. `ChapterLayout` is the litehtml container: it reads stylesheets and pictures through the core, maps the generic and book font families to Windows fonts, lays each document out in columns no wider than 38 em, and paginates by text lines and pictures so no line is cut. Each screen is drawn to a picture on a worker.
@@ -71,3 +89,8 @@ Release, 16 logical processors, `folio-cli` on the generated 240-page `long.pdf`
 | `[.measure]` on *The Pianist* (23 documents): the same | 1.1 s in all; 24–51 ms for a chapter of 16–34 KB; 385 ms for the first document, which loads the font database |
 | Drawing one screen of text at 1.25 pixel ratio | 8–14 ms |
 | `folio-cli search` *Kings and Queens* `the` (16,200 matches, every section) | 115–132 ms |
+| `folio-cli ocr` on a 600 dpi scanned DjVu page (*ECO A57*, page 5: 221 words, 163 agreed, 59 re-read) | 5.0 s (Jupiter: 5.8 s) |
+| `folio-cli ocr` on two more pages of the same book (page 6; page 7, chess notation) | 3.7 s; 12.9 s (Jupiter: 12.3 s for a notation page) |
+| The same page again, kept from the first reading (process start to output) | 41 ms |
+| `folio-cli export` *Kings and Queens* to Markdown, plain text and Word (two runs each) | 76–113 ms; 77 ms; 112–114 ms |
+| `folio-cli export` `long.pdf` (240 pages) to Markdown | 416 ms |

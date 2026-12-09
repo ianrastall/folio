@@ -189,6 +189,15 @@ struct TextHit {
     std::string context;
 };
 
+struct OcrOutcome {
+    bool ownText = false;
+    std::uint32_t words = 0;
+    std::uint32_t agreed = 0;
+    std::uint32_t reread = 0;
+};
+
+enum class ExportFormat : std::uint32_t { Markdown = FC_EXPORT_MARKDOWN, Text = FC_EXPORT_TEXT, Word = FC_EXPORT_WORD };
+
 struct Selection {
     std::string text;
     std::vector<Rect> rects;
@@ -324,6 +333,20 @@ public:
     Result<void> savePageLayout(std::uint64_t id, bool twoPages, bool rightToLeft) const
     {
         return detail::check(fc_save_page_layout(handle(), id, twoPages ? 1 : 0, rightToLeft ? 1 : 0));
+    }
+
+    Result<OcrOutcome> ocrPage(std::uint64_t id, std::uint32_t page) const
+    {
+        fc_ocr_outcome raw{};
+        if (auto status = fc_ocr_page(handle(), id, page, &raw); status != FC_OK) {
+            return std::unexpected(detail::lastError(status));
+        }
+        return OcrOutcome{raw.own_text != 0, raw.words, raw.agreed, raw.reread};
+    }
+
+    Result<void> exportBook(std::uint64_t id, ExportFormat format, std::string_view path) const
+    {
+        return detail::check(fc_export_book(handle(), id, static_cast<std::uint32_t>(format), detail::in(path)));
     }
 
     Result<RecentList> recent(std::uint32_t limit) const

@@ -1,4 +1,5 @@
 #include <folio/book_view_model.hpp>
+#include <folio/ocr_reader.hpp>
 #include <folio/page_layout.hpp>
 #include <folio/reading_settings.hpp>
 #include <folio/reflowable_reader.hpp>
@@ -133,6 +134,18 @@ void folio::BookViewModel::opened(core::BookInfo info)
         }
         applyReadingStyle();
     }
+    if (info.layout == core::Layout::Paged && info.ocrAvailable && !pageSizes_.empty()) {
+        ocr_ = new OcrReader(core_, info.id, static_cast<int>(pageSizes_.size()), this);
+        ocr_->setAutomatic(!reading_ || reading_->readScannedText());
+        if (reading_) {
+            connect(reading_, &ReadingSettings::changed, ocr_, [this] {
+                if (reading_->readScannedText() != ocr_->automatic()) {
+                    ocr_->setAutomatic(reading_->readScannedText());
+                }
+            });
+        }
+        ocr_->near(currentPage_);
+    }
     info_ = std::move(info);
     state_ = State::Open;
     emit stateChanged();
@@ -194,6 +207,9 @@ void folio::BookViewModel::close()
     const bool wasOpen = state_ == State::Open;
     state_ = State::Closed;
     saveTimer_.stop();
+    if (ocr_) {
+        ocr_->close();
+    }
     if (search_) {
         search_->cancel();
     }
@@ -284,6 +300,9 @@ void folio::BookViewModel::setPlace(int topPage, double fraction, int currentPag
     progress_ = pageCount() > 0 ? (lastVisiblePage + 1.0) / pageCount() : 0;
     placeKnown_ = true;
     saveTimer_.start();
+    if (ocr_) {
+        ocr_->near(currentPage);
+    }
     if (changed) {
         emit placeChanged();
     }

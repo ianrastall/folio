@@ -11,10 +11,12 @@
 #include <QTimer>
 
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace folio {
 
+class DetachedQueue;
 class TaskQueue;
 
 // The reader window's state: the open books (tabs), the recent list and the session. Links Qt
@@ -67,6 +69,15 @@ public:
     // Reopens the books that were open when Folio last stopped while reopening them.
     void reopenSkippedBooks();
 
+    // Export: "Markdown (*.md);;Plain text (*.txt);;Word document (*.docx)", the type used last
+    // first, and the name offered for a book (its title, in its folder).
+    [[nodiscard]] QString exportFilter() const;
+    [[nodiscard]] QString exportPath(const BookViewModel& book) const;
+    // Writes the book's text to `path` in the type its extension names; without one, the type
+    // used last, whose extension is added. Answers with exported or exportFailed.
+    void exportBook(BookViewModel& book, QString path);
+    [[nodiscard]] bool isExporting(const BookViewModel& book) const;
+
 signals:
     void statusChanged();
     void tabInserted(int index);
@@ -80,6 +91,9 @@ signals:
     void reopenSkipped(int count);
     void problem(const QString& title, const QString& message);
     void recentChanged();
+    void exportStarted(const QString& path);
+    void exported(const QString& title, const QString& path);
+    void exportFailed(const QString& path, const QString& message);
 
 private:
     void ready();
@@ -103,7 +117,10 @@ private:
     int reopening_ = 0; // books of the last session still opening
     QTimer reopenTimer_;
     bool restoring_ = false;
+    std::set<std::uint64_t> exporting_;
     std::unique_ptr<TaskQueue> worker_;
+    // Last, so it is destroyed first: an export in progress finishes on its own.
+    std::unique_ptr<DetachedQueue> exports_;
 };
 
 }

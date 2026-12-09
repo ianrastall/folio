@@ -16,6 +16,7 @@
 namespace folio {
 
 class LatestJob;
+class OcrReader;
 class ReadingSettings;
 class ReflowableReader;
 class TaskQueue;
@@ -62,6 +63,9 @@ public:
     [[nodiscard]] TocModel* contents() noexcept { return &contents_; }
     // Reflowable books, once open: the reader that lays them out.
     [[nodiscard]] ReflowableReader* reflowable() const noexcept { return reflowable_; }
+    // Paged books that OCR can read, once open: the reader of their scanned pages.
+    [[nodiscard]] OcrReader* ocr() const noexcept { return ocr_; }
+    [[nodiscard]] std::uint64_t id() const noexcept { return info_ ? info_->id : 0; }
     [[nodiscard]] ReadingSettings* readingSettings() const noexcept { return reading_; }
     // The theme's colors for reflowable text.
     void setReadingColors(const QColor& text, const QColor& link);
@@ -172,6 +176,7 @@ private:
 
     ReadingSettings* reading_ = nullptr;
     ReflowableReader* reflowable_ = nullptr;
+    OcrReader* ocr_ = nullptr;
     std::vector<QString> sectionLabels_;
     QColor readingText_;
     QColor readingLink_;

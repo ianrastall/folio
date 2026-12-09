@@ -22,7 +22,8 @@ use std::path::Path;
 use std::ptr;
 
 use folio_core::book::{PagePoint, SearchOptions};
-use folio_core::{BookInfo, Core, Drm, Error, ErrorKind, Layout, Position, RecentBook};
+use folio_core::export::ExportFormat;
+use folio_core::{BookInfo, Core, Drm, Error, ErrorKind, Layout, OcrOutcome, Position, RecentBook};
 
 pub type FcStatus = i32;
 
@@ -524,6 +525,55 @@ pub unsafe extern "C" fn fc_save_page_layout(
     right_to_left: i32,
 ) -> FcStatus {
     call(|| unsafe { core_ref(core)? }.save_page_layout(id, two_pages != 0, right_to_left != 0))
+}
+
+// ---- OCR and export ----------------------------------------------------------------------
+
+/// What reading a page by OCR found.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct FcOcrOutcome {
+    /// Non-zero when the page has text of its own and was not read.
+    pub own_text: u8,
+    pub words: u32,
+    pub agreed: u32,
+    pub reread: u32,
+}
+
+/// Paged books: reads a page's text by OCR when it has none of its own and
+/// keeps it for search, selection and export. A page read before is not read
+/// again. Takes seconds; call it off the GUI thread. `FC_ENGINE` means no OCR
+/// engine can run, so no other page can be read either.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fc_ocr_page(core: *const FcCore, id: u64, page: u32, out: *mut FcOcrOutcome) -> FcStatus {
+    call(|| {
+        let out = unsafe { out.as_mut() }.ok_or_else(|| invalid("An output is required."))?;
+        *out = match unsafe { core_ref(core)? }.ocr_page(id, page)? {
+            OcrOutcome::OwnText => FcOcrOutcome { own_text: 1, ..FcOcrOutcome::default() },
+            OcrOutcome::Read { words, agreed, reread } => FcOcrOutcome { own_text: 0, words, agreed, reread },
+        };
+        Ok(())
+    })
+}
+
+pub const FC_EXPORT_MARKDOWN: u32 = 0;
+pub const FC_EXPORT_TEXT: u32 = 1;
+pub const FC_EXPORT_WORD: u32 = 2;
+
+/// Writes the book's text to `path` as Markdown, plain text or Word
+/// (`FC_EXPORT_*`). Scanned pages export the text read from them by OCR.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fc_export_book(core: *const FcCore, id: u64, format: u32, path: FcStr) -> FcStatus {
+    call(|| {
+        let format = match format {
+            FC_EXPORT_MARKDOWN => ExportFormat::Markdown,
+            FC_EXPORT_TEXT => ExportFormat::Text,
+            FC_EXPORT_WORD => ExportFormat::Word,
+            _ => return Err(invalid("Unknown export format.")),
+        };
+        let path = unsafe { path.read()? };
+        unsafe { core_ref(core)? }.export_book(id, format, Path::new(path))
+    })
 }
 
 // ---- Library ------------------------------------------------------------------------------

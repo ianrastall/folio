@@ -209,6 +209,25 @@ fc_status fc_search_text(const fc_core* core, uint64_t id, uint32_t index, fc_st
     int32_t whole_word, fc_text_hits** out) FC_NOEXCEPT;
 void fc_text_hits_free(fc_text_hits* hits) FC_NOEXCEPT;
 
+/* What reading a page by OCR found. */
+typedef struct fc_ocr_outcome {
+    uint8_t own_text; /* non-zero: the page has text of its own and was not read */
+    uint32_t words;
+    uint32_t agreed; /* words both engines read the same */
+    uint32_t reread; /* words read again at twice the size */
+} fc_ocr_outcome;
+
+/* Paged books: reads a page by OCR when it has no text of its own, and keeps the text. Takes
+   seconds. FC_ENGINE means no OCR engine can run. */
+fc_status fc_ocr_page(const fc_core* core, uint64_t id, uint32_t page, fc_ocr_outcome* out) FC_NOEXCEPT;
+
+#define FC_EXPORT_MARKDOWN 0u
+#define FC_EXPORT_TEXT 1u
+#define FC_EXPORT_WORD 2u
+
+/* Writes the book's text to path as Markdown, plain text or Word (FC_EXPORT_*). */
+fc_status fc_export_book(const fc_core* core, uint64_t id, uint32_t format, fc_str path) FC_NOEXCEPT;
+
 typedef struct fc_selection {
     fc_str text;
     const fc_rect* rects;

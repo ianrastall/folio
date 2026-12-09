@@ -1,6 +1,7 @@
 #include <folio/core.hpp>
 #include <folio/jupiter_import.hpp>
 #include <folio/main_view_model.hpp>
+#include <folio/ocr_reader.hpp>
 #include <folio/page_layout.hpp>
 #include <folio/reflowable_reader.hpp>
 
@@ -13,6 +14,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QImage>
 #include <QSettings>
 #include <QTemporaryDir>
 
@@ -34,12 +36,12 @@ QString environment(const char* name)
     return text;
 }
 
-// Runs the event loop until `done` or ten seconds pass.
-bool waitFor(const std::function<bool()>& done)
+// Runs the event loop until `done` or the time passes (ten seconds by default).
+bool waitFor(const std::function<bool()>& done, qint64 limit = 10'000)
 {
     QElapsedTimer timer;
     timer.start();
-    while (!done() && timer.elapsed() < 10'000) {
+    while (!done() && timer.elapsed() < limit) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
     }
     return done();
@@ -55,7 +57,8 @@ void write(const QString& path, const QByteArray& bytes)
 
 folio::CoreHost::Paths paths(const QTemporaryDir& dir)
 {
-    return {dir.filePath(QStringLiteral("data")), {}, environment("FOLIO_TEST_PDFIUM"), {}};
+    return {dir.filePath(QStringLiteral("data")), {}, environment("FOLIO_TEST_PDFIUM"),
+        environment("FOLIO_TEST_TESSERACT")};
 }
 
 }
@@ -346,6 +349,99 @@ TEST_CASE("a reflowable book reads by screens, searches by section and keeps its
         CHECK(reader->screen() == 1);
         viewModel.shutdown();
     }
+}
+
+TEST_CASE("a scanned page is read by OCR and its text found")
+{
+    const QString fixtures = environment("FOLIO_FIXTURES");
+    if (fixtures.isEmpty() || environment("FOLIO_TEST_PDFIUM").isEmpty() || environment("FOLIO_TEST_TESSERACT").isEmpty()) {
+        SKIP("FOLIO_FIXTURES, FOLIO_TEST_PDFIUM or FOLIO_TEST_TESSERACT is not set");
+    }
+    const QTemporaryDir dir;
+    // A picture of a page, which has no text of its own.
+    const QString picture = dir.filePath(QStringLiteral("page.png"));
+    {
+        auto core = folio::core::Core::create(dir.filePath(QStringLiteral("render")).toStdString(),
+            environment("FOLIO_TEST_PDFIUM").toStdString(), "");
+        REQUIRE(core);
+        const auto book = core->openBook(QDir(fixtures).filePath(QStringLiteral("sample.pdf")).toStdString());
+        REQUIRE(book);
+        QImage image(1275, 1650, QImage::Format_ARGB32_Premultiplied);
+        REQUIRE(core->renderPage(book->id, 0, 1275, 1650, image.bits(), static_cast<std::size_t>(image.bytesPerLine())));
+        REQUIRE(image.save(picture));
+    }
+    QSettings().remove(QStringLiteral("session")); // earlier cases' books stay closed
+    folio::MainViewModel viewModel(paths(dir));
+    viewModel.start();
+    viewModel.open({picture});
+    REQUIRE(waitFor([&] { return viewModel.count() == 1; }));
+    folio::BookViewModel* book = viewModel.book(0);
+    REQUIRE(waitFor([&] { return book->state() == folio::BookViewModel::State::Open; }));
+    folio::OcrReader* ocr = book->ocr();
+    REQUIRE(ocr != nullptr);
+    int read = 0;
+    QObject::connect(ocr, &folio::OcrReader::pageRead, [&] { ++read; });
+    // Reading starts once the reader settles on the page.
+    REQUIRE(waitFor([&] { return ocr->reading().has_value(); }, 3'000));
+    CHECK(ocr->status() == QStringLiteral("Reading text on page 1…"));
+    REQUIRE(waitFor([&] { return read == 1; }, 120'000));
+    CHECK(ocr->done() == 1);
+    CHECK(ocr->status().isEmpty());
+
+    book->startSearch(QStringLiteral("lamp"), false, false);
+    REQUIRE(waitFor([&] { return !book->isSearching(); }));
+    CHECK(book->searchResults()->hits().size() == 3);
+
+    // Export takes the text read from the page.
+    const QString text = dir.filePath(QStringLiteral("page"));
+    int exported = 0;
+    QObject::connect(&viewModel, &folio::MainViewModel::exported, [&] { ++exported; });
+    QSettings().setValue(QStringLiteral("export/type"), QStringLiteral("txt"));
+    viewModel.exportBook(*book, text);
+    CHECK(viewModel.isExporting(*book));
+    REQUIRE(waitFor([&] { return exported == 1; }));
+    CHECK_FALSE(viewModel.isExporting(*book));
+    QFile file(text + QStringLiteral(".txt"));
+    REQUIRE(file.open(QIODevice::ReadOnly));
+    CHECK(QString::fromUtf8(file.readAll()).contains(QStringLiteral("lamp"), Qt::CaseInsensitive));
+    viewModel.shutdown();
+}
+
+TEST_CASE("books export in the type their name gives, and a failure says why")
+{
+    const QString fixtures = environment("FOLIO_FIXTURES");
+    if (fixtures.isEmpty()) {
+        SKIP("FOLIO_FIXTURES is not set");
+    }
+    const QTemporaryDir dir;
+    QSettings().remove(QStringLiteral("session")); // earlier cases' books stay closed
+    folio::MainViewModel viewModel(paths(dir));
+    viewModel.start();
+    viewModel.open({QDir(fixtures).filePath(QStringLiteral("sample.epub"))});
+    REQUIRE(waitFor([&] { return viewModel.count() == 1; }));
+    folio::BookViewModel* book = viewModel.book(0);
+    REQUIRE(waitFor([&] { return book->state() == folio::BookViewModel::State::Open; }));
+
+    QSettings().setValue(QStringLiteral("export/type"), QStringLiteral("docx"));
+    CHECK(viewModel.exportFilter().startsWith(QStringLiteral("Word document (*.docx);;")));
+    CHECK(viewModel.exportPath(*book).endsWith(QStringLiteral(".docx")));
+    CHECK(QFileInfo(viewModel.exportPath(*book)).absolutePath() == QFileInfo(book->path()).absolutePath());
+
+    int exported = 0;
+    QString failure;
+    QObject::connect(&viewModel, &folio::MainViewModel::exported, [&] { ++exported; });
+    QObject::connect(&viewModel, &folio::MainViewModel::exportFailed,
+        [&](const QString&, const QString& message) { failure = message.isEmpty() ? QStringLiteral("?") : message; });
+    viewModel.exportBook(*book, dir.filePath(QStringLiteral("book.md")));
+    REQUIRE(waitFor([&] { return exported == 1; }));
+    CHECK(QFileInfo(dir.filePath(QStringLiteral("book.md"))).size() > 100);
+    // The type chosen is remembered for next time.
+    CHECK(viewModel.exportFilter().startsWith(QStringLiteral("Markdown (*.md);;")));
+
+    viewModel.exportBook(*book, dir.filePath(QStringLiteral("missing/book.txt")));
+    REQUIRE(waitFor([&] { return !failure.isEmpty(); }));
+    CHECK(failure != QStringLiteral("?"));
+    viewModel.shutdown();
 }
 
 int main(int argc, char* argv[])

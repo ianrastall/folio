@@ -3,6 +3,7 @@
 #include <QMainWindow>
 #include <QPointer>
 
+#include <functional>
 #include <vector>
 
 class QAction;
@@ -67,6 +68,12 @@ private:
     void restoreLayout();
     void openFiles();
     void goToPage();
+    void exportBook();
+    // Follows a reading book's OCR reader once it has one.
+    void watchOcr(BookViewModel* tab);
+    // Shows a message in the notice strip, with an action button when `action` is given.
+    void showNotice(const QString& title, const QString& text, const QString& actionText = {},
+        std::function<void()> action = {});
     void toggleFullScreen();
     void fillRecentMenu();
 
@@ -126,6 +133,10 @@ private:
     QAction* fullScreen_ = nullptr;
     std::vector<QAction*> bookActions_; // the Book menu: need an open book
     QAction* goToPage_ = nullptr;
+    QAction* export_ = nullptr;
+    QAction* readAll_ = nullptr;
+    std::function<void()> noticeAction_;
+    bool ocrProblemShown_ = false;
     bool wasMaximized_ = false;
 
     QPointer<titania::SettingsWindow> settings_;

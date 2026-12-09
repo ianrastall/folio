@@ -28,6 +28,7 @@ folio::ReadingSettings::ReadingSettings(QObject* parent)
     textSize_ = validSize(settings.value(keys::textSize, ReadingStyle::defaultTextSize).toInt());
     font_ = validFont(settings.value(keys::font).toString());
     twoPages_ = settings.value(keys::reflowableTwoPages, true).toBool();
+    readScannedText_ = settings.value(keys::readScannedText, true).toBool();
 }
 
 void folio::ReadingSettings::setTextSize(int size)
@@ -68,6 +69,15 @@ void folio::ReadingSettings::setTwoPages(bool on)
     if (on != twoPages_) {
         twoPages_ = on;
         QSettings().setValue(keys::reflowableTwoPages, on);
+        emit changed();
+    }
+}
+
+void folio::ReadingSettings::setReadScannedText(bool on)
+{
+    if (on != readScannedText_) {
+        readScannedText_ = on;
+        QSettings().setValue(keys::readScannedText, on);
         emit changed();
     }
 }

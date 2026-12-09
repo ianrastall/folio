@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <stop_token>
 #include <thread>
@@ -175,6 +176,89 @@ private:
     Task pending_;
     bool done_ = false;
     std::jthread thread_;
+};
+
+// A worker thread that is never joined, for calls into the core that cannot be stopped and may take
+// seconds (reading a page by OCR). Destroying the queue drops the queued tasks and leaves the
+// running one to finish on its own, so closing a tab or quitting never waits for it. A task hands
+// results back through `deliver`, which runs them on the context's thread unless the queue has
+// been destroyed by then.
+class DetachedQueue {
+public:
+    using Deliver = std::function<void(std::function<void()>)>;
+    using Task = std::function<void(const Deliver&)>;
+
+    explicit DetachedQueue(QObject* context)
+        : state_(std::make_shared<State>())
+    {
+        state_->context = context;
+        std::thread([state = state_] { run(state); }).detach();
+    }
+
+    DetachedQueue(const DetachedQueue&) = delete;
+    DetachedQueue& operator=(const DetachedQueue&) = delete;
+
+    ~DetachedQueue()
+    {
+        {
+            const std::lock_guard lock(state_->mutex);
+            state_->done = true;
+            state_->context = nullptr;
+            state_->tasks.clear();
+        }
+        state_->ready.notify_one();
+    }
+
+    void submit(Task task)
+    {
+        {
+            const std::lock_guard lock(state_->mutex);
+            state_->tasks.push_back(std::move(task));
+        }
+        state_->ready.notify_one();
+    }
+
+    void cancel()
+    {
+        const std::lock_guard lock(state_->mutex);
+        state_->tasks.clear();
+    }
+
+private:
+    struct State {
+        std::mutex mutex;
+        std::condition_variable ready;
+        std::deque<Task> tasks;
+        QObject* context = nullptr; // set to null, under the mutex, when the queue is destroyed
+        bool done = false;
+    };
+
+    static void run(const std::shared_ptr<State>& state)
+    {
+        const Deliver deliver = [state](std::function<void()> result) {
+            // Under the mutex, so the context cannot be destroyed between the check and the post;
+            // Qt drops a queued call whose context is destroyed before it runs.
+            const std::lock_guard lock(state->mutex);
+            if (state->context) {
+                QMetaObject::invokeMethod(state->context, std::move(result), Qt::QueuedConnection);
+            }
+        };
+        for (;;) {
+            Task task;
+            {
+                std::unique_lock lock(state->mutex);
+                state->ready.wait(lock, [&] { return state->done || !state->tasks.empty(); });
+                if (state->done) {
+                    return;
+                }
+                task = std::move(state->tasks.front());
+                state->tasks.pop_front();
+            }
+            task(deliver);
+        }
+    }
+
+    std::shared_ptr<State> state_;
 };
 
 }

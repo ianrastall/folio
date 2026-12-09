@@ -9,7 +9,10 @@
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -64,6 +67,7 @@ static_assert(offsetof(fc_book_info, ocr_available) == 203 && sizeof(fc_book_inf
 static_assert(offsetof(fc_recent_book, progress) == 80 && sizeof(fc_recent_book) == 104);
 static_assert(sizeof(fc_page_hit) == 32 && sizeof(fc_selection) == 32);
 static_assert(sizeof(fc_text_hit) == 24 && sizeof(fc_text_hits) == 16);
+static_assert(offsetof(fc_ocr_outcome, words) == 4 && sizeof(fc_ocr_outcome) == 16);
 
 TEST_CASE("the core reports the project version")
 {
@@ -184,4 +188,44 @@ TEST_CASE("a PDF page renders into a padded image and its text is found")
     REQUIRE_FALSE(hits->empty());
     CHECK_FALSE(hits->front().rects.empty());
     CHECK_FALSE(core->renderPage(book->id, 99, width, height, pixels.data(), stride));
+}
+
+TEST_CASE("a page with text of its own is not read by OCR")
+{
+    const DataFolder data("folio-core-test-ocr");
+    auto core = folio::core::Core::create(utf8(data.path), pdfium(), "");
+    REQUIRE(core);
+    const auto book = core->openBook(utf8(fixture("sample.pdf")), true);
+    REQUIRE(book);
+    const auto outcome = core->ocrPage(book->id, 0);
+    REQUIRE(outcome);
+    CHECK(outcome->ownText);
+    CHECK_FALSE(core->ocrPage(book->id, 99));
+}
+
+TEST_CASE("books export as Markdown, plain text and Word")
+{
+    const DataFolder data("folio-core-test-export");
+    auto core = folio::core::Core::create(utf8(data.path), pdfium(), "");
+    REQUIRE(core);
+    for (const char* name : {"sample.epub", "sample.pdf"}) {
+        const auto book = core->openBook(utf8(fixture(name)), true);
+        REQUIRE(book);
+        for (const auto& [format, extension] : {std::pair{folio::core::ExportFormat::Markdown, ".md"},
+                 std::pair{folio::core::ExportFormat::Text, ".txt"}, std::pair{folio::core::ExportFormat::Word, ".docx"}}) {
+            const auto path = data.path / (std::string(name) + extension);
+            INFO(path.string());
+            REQUIRE(core->exportBook(book->id, format, utf8(path)));
+            CHECK(std::filesystem::file_size(path) > 100);
+        }
+    }
+    const auto book = core->openBook(utf8(fixture("sample.epub")), true);
+    REQUIRE(book);
+    const auto text = data.path / "sample.txt";
+    REQUIRE(core->exportBook(book->id, folio::core::ExportFormat::Text, utf8(text)));
+    std::ifstream file(text, std::ios::binary);
+    REQUIRE(file);
+    const std::string content{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    CHECK(content.find("Chapter One") != std::string::npos);
+    CHECK_FALSE(core->exportBook(book->id, folio::core::ExportFormat::Text, utf8(data.path / "missing" / "x.txt")));
 }
