@@ -1,43 +1,293 @@
 #include "main_window.hpp"
+#include "book_pane.hpp"
+#include "message_strip.hpp"
+#include "page_view.hpp"
+#include "panes.hpp"
 
 #include <folio/main_view_model.hpp>
+#include <folio/page_layout.hpp>
 
 #include <titania/application.hpp>
+#include <titania/docking.hpp>
 #include <titania/icons.hpp>
 #include <titania/settings_window.hpp>
 
+#include <DockManager.h>
+#include <DockWidget.h>
+
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QInputDialog>
 #include <QLabel>
+#include <QListView>
 #include <QMenuBar>
+#include <QMimeData>
+#include <QPushButton>
 #include <QScreen>
 #include <QSettings>
+#include <QStackedWidget>
 #include <QStatusBar>
+#include <QTabBar>
+#include <QVBoxLayout>
+
+namespace {
+
+ads::CDockWidget* dock(ads::CDockManager& manager, const char* name, const QString& title, QWidget* content)
+{
+    auto* panel = new ads::CDockWidget(&manager, title);
+    panel->setObjectName(QString::fromLatin1(name));
+    content->setBackgroundRole(QPalette::Base);
+    content->setAutoFillBackground(true);
+    panel->setWidget(content, ads::CDockWidget::ForceNoScrollArea);
+    return panel;
+}
+
+QStringList readableFiles(const QMimeData* data)
+{
+    QStringList files;
+    if (data && data->hasUrls()) {
+        for (const QUrl& url : data->urls()) {
+            if (url.isLocalFile() && folio::MainViewModel::isReadable(url.toLocalFile())) {
+                files << url.toLocalFile();
+            }
+        }
+    }
+    return files;
+}
+
+QString zoomText(double zoom, double scale)
+{
+    if (zoom == folio::PageLayout::fitWidth) {
+        return QStringLiteral("Fit width");
+    }
+    if (zoom == folio::PageLayout::fitPage) {
+        return QStringLiteral("Fit page");
+    }
+    if (zoom == folio::PageLayout::actualSize) {
+        return scale < 0.995 ? QStringLiteral("Actual size (fitted, %1%)").arg(qRound(scale * 100))
+                             : QStringLiteral("Actual size");
+    }
+    return QStringLiteral("%1%").arg(qRound(zoom * 100));
+}
+
+}
 
 folio::ui::MainWindow::MainWindow(MainViewModel& viewModel, QWidget* parent)
     : QMainWindow(parent)
     , viewModel_(viewModel)
 {
-    setWindowTitle(titania::identity().name);
     setMinimumSize(800, 500);
+    setAcceptDrops(true);
 
-    auto* content = new QWidget(this);
-    content->setBackgroundRole(QPalette::Base);
-    content->setAutoFillBackground(true);
-    setCentralWidget(content);
+    docks_ = new ads::CDockManager(this);
+    docks_->setCentralWidget(dock(*docks_, "books", QStringLiteral("Books"), buildCentral()));
+    buildDocks();
+    titania::styleDockManager(*docks_);
 
     status_ = new QLabel(viewModel_.status(), this);
+    location_ = new QLabel(this);
+    zoom_ = new QLabel(this);
     statusBar()->addWidget(status_, 1);
-    connect(&viewModel_, &MainViewModel::statusChanged, this, [this] { status_->setText(viewModel_.status()); });
+    statusBar()->addPermanentWidget(location_);
+    statusBar()->addPermanentWidget(zoom_);
 
     buildMenus();
+
+    connect(&viewModel_, &MainViewModel::statusChanged, this, [this] { status_->setText(viewModel_.status()); });
+    connect(&viewModel_, &MainViewModel::tabInserted, this, &MainWindow::insertTab);
+    connect(&viewModel_, &MainViewModel::tabRemoved, this, &MainWindow::removeTab);
+    connect(&viewModel_, &MainViewModel::tabChanged, this, &MainWindow::updateTab);
+    connect(&viewModel_, &MainViewModel::currentChanged, this, &MainWindow::currentChanged);
+    connect(&viewModel_, &MainViewModel::tabMoved, this, [this](int from, int to) {
+        BookPane* pane = panes_[static_cast<std::size_t>(from)];
+        panes_.erase(panes_.begin() + from);
+        panes_.insert(panes_.begin() + to, pane);
+    });
+    connect(&viewModel_, &MainViewModel::openFailed, this,
+        [this](const QString& path, const BookViewModel::Problem& problem) {
+            problem_->show(problem.title, QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), problem.message));
+        });
+    connect(&viewModel_, &MainViewModel::problem, this,
+        [this](const QString& title, const QString& message) { problem_->show(title, message); });
+    connect(&viewModel_, &MainViewModel::reopenSkipped, this, [this](int count) {
+        notice_->show(QStringLiteral("Books not reopened"),
+            QStringLiteral("Folio closed while reopening %1 last time, so they were left closed this time.")
+                .arg(count == 1 ? QStringLiteral("a book") : QStringLiteral("%1 books").arg(count)),
+            QStringLiteral("Reopen"));
+    });
+    connect(notice_, &MessageStrip::actionClicked, this, [this] {
+        notice_->hide();
+        viewModel_.reopenSkippedBooks();
+    });
+    connect(&viewModel_, &MainViewModel::recentChanged, this, [this] {
+        const bool any = viewModel_.recentBooks()->rowCount() > 0;
+        recentList_->setVisible(any);
+        clearRecent_->setVisible(any);
+        recentEmpty_->setText(viewModel_.recentProblem().isEmpty()
+                ? QStringLiteral("Books you open appear here, with your place in each.")
+                : viewModel_.recentProblem());
+        recentEmpty_->setVisible(!any || !viewModel_.recentProblem().isEmpty());
+    });
+
     restoreLayout();
+    currentChanged(-1);
+}
+
+folio::ui::MainWindow::~MainWindow() = default;
+
+QWidget* folio::ui::MainWindow::buildCentral()
+{
+    auto* central = new QWidget;
+    auto* layout = new QVBoxLayout(central);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+
+    problem_ = new MessageStrip(MessageStrip::Kind::error, central);
+    notice_ = new MessageStrip(MessageStrip::Kind::info, central);
+    layout->addWidget(problem_);
+    layout->addWidget(notice_);
+
+    tabs_ = new QTabBar(central);
+    tabs_->setDocumentMode(true);
+    tabs_->setTabsClosable(true);
+    tabs_->setMovable(true);
+    tabs_->setExpanding(false);
+    tabs_->setElideMode(Qt::ElideRight);
+    tabs_->setUsesScrollButtons(true);
+    tabs_->setAccessibleName(QStringLiteral("Open books"));
+    tabs_->hide();
+    layout->addWidget(tabs_);
+
+    stack_ = new QStackedWidget(central);
+    startPage_ = buildStartPage();
+    stack_->addWidget(startPage_);
+    layout->addWidget(stack_, 1);
+
+    connect(tabs_, &QTabBar::currentChanged, this, [this](int index) {
+        if (!syncingTabs_) {
+            viewModel_.select(index);
+        }
+    });
+    connect(tabs_, &QTabBar::tabCloseRequested, this, [this](int index) { viewModel_.close(index); });
+    connect(tabs_, &QTabBar::tabMoved, this, [this](int from, int to) {
+        if (!syncingTabs_) {
+            viewModel_.moveTab(from, to);
+        }
+    });
+    return central;
+}
+
+QWidget* folio::ui::MainWindow::buildStartPage()
+{
+    auto* page = new QWidget;
+    auto* outer = new QHBoxLayout(page);
+    auto* column = new QVBoxLayout;
+    column->setContentsMargins(24, 48, 24, 24);
+    column->setSpacing(8);
+
+    auto* heading = new QLabel(QStringLiteral("No book open"), page);
+    QFont font = heading->font();
+    font.setPointSizeF(font.pointSizeF() * 1.5);
+    font.setWeight(QFont::DemiBold);
+    heading->setFont(font);
+    column->addWidget(heading);
+    column->addWidget(new QLabel(QStringLiteral("Open a book, or drop one on this window."), page));
+
+    auto* open = new QPushButton(titania::fluentIcon(titania::glyph::open), QStringLiteral("Open…"), page);
+    open->setDefault(true);
+    connect(open, &QPushButton::clicked, this, &MainWindow::openFiles);
+    auto* buttons = new QHBoxLayout;
+    buttons->addWidget(open);
+    buttons->addStretch();
+    column->addLayout(buttons);
+
+    auto* recentHeading = new QLabel(QStringLiteral("Recent books"), page);
+    QFont section = recentHeading->font();
+    section.setPointSizeF(section.pointSizeF() * 1.25);
+    section.setWeight(QFont::DemiBold);
+    recentHeading->setFont(section);
+    column->addSpacing(16);
+    column->addWidget(recentHeading);
+
+    recentEmpty_ = new QLabel(QStringLiteral("Books you open appear here, with your place in each."), page);
+    recentEmpty_->setWordWrap(true);
+    recentEmpty_->setForegroundRole(QPalette::PlaceholderText);
+    column->addWidget(recentEmpty_);
+
+    recentList_ = new QListView(page);
+    recentList_->setModel(viewModel_.recentBooks());
+    recentList_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    recentList_->setAccessibleName(QStringLiteral("Recent books"));
+    recentList_->setWordWrap(true);
+    recentList_->hide();
+    column->addWidget(recentList_, 1);
+    connect(recentList_, &QListView::activated, this,
+        [this](const QModelIndex& index) { viewModel_.open({viewModel_.recentBooks()->path(index.row())}); });
+
+    clearRecent_ = new QPushButton(titania::fluentIcon(titania::glyph::del), QStringLiteral("Clear recent books"), page);
+    clearRecent_->hide();
+    connect(clearRecent_, &QPushButton::clicked, &viewModel_, &MainViewModel::clearRecent);
+    auto* clearRow = new QHBoxLayout;
+    clearRow->addWidget(clearRecent_);
+    clearRow->addStretch();
+    column->addLayout(clearRow);
+    column->addStretch();
+
+    auto* holder = new QWidget(page);
+    holder->setLayout(column);
+    holder->setMaximumWidth(720);
+    outer->addWidget(holder, 1);
+    outer->addStretch(0);
+    return page;
+}
+
+void folio::ui::MainWindow::buildDocks()
+{
+    contents_ = new ContentsPane;
+    contentsDock_ = dock(*docks_, "contents", QStringLiteral("Contents"), contents_);
+    docks_->addDockWidget(ads::LeftDockWidgetArea, contentsDock_);
+    connect(contents_, &ContentsPane::entryActivated, this, [this](int target, const QString&) {
+        if (PageView* view = pages()) {
+            view->goToPage(target);
+            view->setFocus();
+        }
+    });
+
+    search_ = new SearchPane;
+    searchDock_ = dock(*docks_, "search", QStringLiteral("Search"), search_);
+    docks_->addDockWidget(ads::RightDockWidgetArea, searchDock_);
+    searchDock_->toggleView(false);
 }
 
 void folio::ui::MainWindow::buildMenus()
 {
+    QWidget* bookArea = stack_;
+    const auto bookShortcut = [bookArea](QAction* action) {
+        // Keys such as arrows and Home act on the pages only, never on a text field or a pane.
+        action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        bookArea->addAction(action);
+    };
+
     QMenu* file = menuBar()->addMenu(QStringLiteral("&File"));
+    QAction* open = file->addAction(titania::fluentIcon(titania::glyph::open), QStringLiteral("Open…"));
+    open->setShortcut(QKeySequence::Open);
+    connect(open, &QAction::triggered, this, &MainWindow::openFiles);
+    recentMenu_ = file->addMenu(QStringLiteral("Open recent"));
+    connect(recentMenu_, &QMenu::aboutToShow, this, &MainWindow::fillRecentMenu);
+    file->addSeparator();
+    closeBook_ = file->addAction(QStringLiteral("Close book"));
+    closeBook_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_W));
+    connect(closeBook_, &QAction::triggered, this, [this] { viewModel_.close(viewModel_.currentIndex()); });
+    closeOthers_ = file->addAction(QStringLiteral("Close other books"));
+    connect(closeOthers_, &QAction::triggered, this, [this] { viewModel_.closeOthers(viewModel_.currentIndex()); });
+    closeAll_ = file->addAction(QStringLiteral("Close all books"));
+    connect(closeAll_, &QAction::triggered, &viewModel_, &MainViewModel::closeAll);
+    file->addSeparator();
     QAction* settings = file->addAction(titania::fluentIcon(titania::glyph::settings), QStringLiteral("Settings"));
     settings->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma));
     connect(settings, &QAction::triggered, this, &MainWindow::showSettings);
@@ -45,24 +295,399 @@ void folio::ui::MainWindow::buildMenus()
     QAction* exit = file->addAction(QStringLiteral("E&xit"));
     connect(exit, &QAction::triggered, this, &QWidget::close);
 
+    QMenu* edit = menuBar()->addMenu(QStringLiteral("&Edit"));
+    copy_ = edit->addAction(QStringLiteral("Copy"));
+    copy_->setShortcut(QKeySequence::Copy);
+    bookShortcut(copy_);
+    connect(copy_, &QAction::triggered, this, [this] {
+        if (PageView* view = pages()) {
+            view->copySelection();
+        }
+    });
+    edit->addSeparator();
+    find_ = edit->addAction(titania::fluentIcon(titania::glyph::search), QStringLiteral("Find…"));
+    find_->setShortcut(QKeySequence::Find);
+    connect(find_, &QAction::triggered, this, [this] {
+        searchDock_->toggleView(true);
+        searchDock_->raise();
+        search_->focusQuery();
+    });
+    findNext_ = edit->addAction(QStringLiteral("Find next"));
+    findNext_->setShortcut(QKeySequence(Qt::Key_F3));
+    connect(findNext_, &QAction::triggered, this, [this] {
+        if (BookViewModel* current = book()) {
+            current->stepHit(1);
+        }
+    });
+    findPrevious_ = edit->addAction(QStringLiteral("Find previous"));
+    findPrevious_->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F3));
+    connect(findPrevious_, &QAction::triggered, this, [this] {
+        if (BookViewModel* current = book()) {
+            current->stepHit(-1);
+        }
+    });
+
+    QMenu* view = menuBar()->addMenu(QStringLiteral("&View"));
+    QAction* contents = contentsDock_->toggleViewAction();
+    contents->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_B));
+    view->addAction(contents);
+    view->addAction(searchDock_->toggleViewAction());
+    view->addSeparator();
+    zoomIn_ = view->addAction(QStringLiteral("Zoom in"));
+    zoomIn_->setShortcuts({QKeySequence::ZoomIn, QKeySequence(Qt::CTRL | Qt::Key_Equal)});
+    connect(zoomIn_, &QAction::triggered, this, [this] {
+        if (PageView* pageView = pages()) {
+            pageView->zoomIn();
+        }
+    });
+    zoomOut_ = view->addAction(QStringLiteral("Zoom out"));
+    zoomOut_->setShortcut(QKeySequence::ZoomOut);
+    connect(zoomOut_, &QAction::triggered, this, [this] {
+        if (PageView* pageView = pages()) {
+            pageView->zoomOut();
+        }
+    });
+    actualSize_ = view->addAction(QStringLiteral("Actual size"));
+    actualSize_->setCheckable(true);
+    actualSize_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
+    connect(actualSize_, &QAction::triggered, this, [this] {
+        if (BookViewModel* current = book()) {
+            current->setZoom(PageLayout::actualSize);
+        }
+        updateActions();
+    });
+    fitWidth_ = view->addAction(QStringLiteral("Fit width"));
+    fitWidth_->setCheckable(true);
+    fitWidth_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_1));
+    connect(fitWidth_, &QAction::triggered, this, [this] {
+        if (BookViewModel* current = book()) {
+            current->setZoom(PageLayout::fitWidth);
+        }
+        updateActions();
+    });
+    fitPage_ = view->addAction(QStringLiteral("Fit page"));
+    fitPage_->setCheckable(true);
+    fitPage_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_2));
+    connect(fitPage_, &QAction::triggered, this, [this] {
+        if (BookViewModel* current = book()) {
+            current->setZoom(PageLayout::fitPage);
+        }
+        updateActions();
+    });
+    view->addSeparator();
+    twoPages_ = view->addAction(QStringLiteral("Two pages"));
+    twoPages_->setCheckable(true);
+    connect(twoPages_, &QAction::triggered, this, [this](bool on) {
+        if (BookViewModel* current = book()) {
+            current->setTwoPages(on);
+        }
+    });
+    rightToLeft_ = view->addAction(QStringLiteral("Right to left"));
+    rightToLeft_->setCheckable(true);
+    connect(rightToLeft_, &QAction::triggered, this, [this](bool on) {
+        if (BookViewModel* current = book()) {
+            current->setRightToLeft(on);
+        }
+    });
+    view->addSeparator();
+    nextTab_ = view->addAction(QStringLiteral("Next tab"));
+    nextTab_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Tab));
+    connect(nextTab_, &QAction::triggered, this,
+        [this] { viewModel_.select((viewModel_.currentIndex() + 1) % viewModel_.count()); });
+    previousTab_ = view->addAction(QStringLiteral("Previous tab"));
+    previousTab_->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab));
+    connect(previousTab_, &QAction::triggered, this, [this] {
+        viewModel_.select((viewModel_.currentIndex() + viewModel_.count() - 1) % viewModel_.count());
+    });
+    view->addSeparator();
+    fullScreen_ = view->addAction(QStringLiteral("Full screen"));
+    fullScreen_->setCheckable(true);
+    fullScreen_->setShortcut(QKeySequence(Qt::Key_F11));
+    connect(fullScreen_, &QAction::triggered, this, &MainWindow::toggleFullScreen);
+    addAction(fullScreen_);
+
+    QMenu* bookMenu = menuBar()->addMenu(QStringLiteral("&Book"));
+    const auto bookAction = [&](const QString& text, const QKeySequence& key, void (PageView::*move)()) {
+        QAction* action = bookMenu->addAction(text);
+        action->setShortcut(key);
+        bookShortcut(action);
+        connect(action, &QAction::triggered, this, [this, move] {
+            if (PageView* pageView = pages()) {
+                (pageView->*move)();
+            }
+        });
+        bookActions_.push_back(action);
+        return action;
+    };
+    bookAction(QStringLiteral("Next page"), QKeySequence(Qt::Key_Right), &PageView::nextPage);
+    bookAction(QStringLiteral("Previous page"), QKeySequence(Qt::Key_Left), &PageView::previousPage);
+    bookMenu->addSeparator();
+    bookAction(QStringLiteral("Next chapter"), QKeySequence(Qt::CTRL | Qt::Key_Right), &PageView::nextChapter);
+    bookAction(QStringLiteral("Previous chapter"), QKeySequence(Qt::CTRL | Qt::Key_Left), &PageView::previousChapter);
+    bookMenu->addSeparator();
+    bookAction(QStringLiteral("Beginning of book"), QKeySequence(Qt::Key_Home), &PageView::goToStart);
+    bookAction(QStringLiteral("End of book"), QKeySequence(Qt::Key_End), &PageView::goToEnd);
+    bookMenu->addSeparator();
+    QAction* goTo = bookMenu->addAction(QStringLiteral("Go to page…"));
+    goTo->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_G));
+    connect(goTo, &QAction::triggered, this, &MainWindow::goToPage);
+    bookActions_.push_back(goTo);
+
     QMenu* help = menuBar()->addMenu(QStringLiteral("&Help"));
     QAction* about = help->addAction(QStringLiteral("&About %1").arg(titania::identity().name));
     connect(about, &QAction::triggered, this, [this] { titania::showAbout(this); });
+}
+
+void folio::ui::MainWindow::fillRecentMenu()
+{
+    recentMenu_->clear();
+    const auto* recent = viewModel_.recentBooks();
+    const int count = std::min(recent->rowCount(), 10);
+    for (int row = 0; row < count; ++row) {
+        const QModelIndex index = recent->index(row);
+        QAction* action = recentMenu_->addAction(index.data().toString().replace(QLatin1Char('&'), QStringLiteral("&&")));
+        action->setToolTip(recent->path(row));
+        action->setEnabled(index.data(RecentBooksModel::ExistsRole).toBool());
+        connect(action, &QAction::triggered, this, [this, path = recent->path(row)] { viewModel_.open({path}); });
+    }
+    if (count == 0) {
+        recentMenu_->addAction(QStringLiteral("No recent books"))->setEnabled(false);
+        return;
+    }
+    recentMenu_->addSeparator();
+    recentMenu_->addAction(QStringLiteral("Clear recent books"), &viewModel_, &MainViewModel::clearRecent);
+}
+
+void folio::ui::MainWindow::openFiles()
+{
+    QSettings settings;
+    const QString folder = settings.value(QStringLiteral("window/openFolder")).toString();
+    const QStringList files =
+        QFileDialog::getOpenFileNames(this, QStringLiteral("Open"), folder, MainViewModel::openFilter());
+    if (files.isEmpty()) {
+        return;
+    }
+    settings.setValue(QStringLiteral("window/openFolder"), QFileInfo(files.front()).absolutePath());
+    viewModel_.open(files);
+}
+
+void folio::ui::MainWindow::goToPage()
+{
+    BookViewModel* current = book();
+    PageView* view = pages();
+    if (!current || !view) {
+        return;
+    }
+    bool ok = false;
+    const int page = QInputDialog::getInt(this, QStringLiteral("Go to page"),
+        QStringLiteral("Page (1 to %1):").arg(current->pageCount()), current->currentPage() + 1, 1,
+        current->pageCount(), 1, &ok);
+    if (ok) {
+        view->goToPage(page - 1);
+        view->setFocus();
+    }
+}
+
+void folio::ui::MainWindow::toggleFullScreen()
+{
+    if (isFullScreen()) {
+        if (wasMaximized_) {
+            showMaximized();
+        } else {
+            showNormal();
+        }
+    } else {
+        wasMaximized_ = isMaximized();
+        showFullScreen();
+    }
+    fullScreen_->setChecked(isFullScreen());
+}
+
+void folio::ui::MainWindow::insertTab(int index)
+{
+    BookViewModel* tab = viewModel_.book(index);
+    auto* pane = new BookPane(*tab, stack_);
+    stack_->addWidget(pane);
+    panes_.insert(panes_.begin() + index, pane);
+    connect(pane, &BookPane::renderProblem, this, [this](const QString& message) {
+        problem_->show(QStringLiteral("A page could not be drawn"), message);
+    });
+    connect(tab, &BookViewModel::placeChanged, this, [this, tab] {
+        if (tab == book()) {
+            updatePlace();
+        }
+    });
+    connect(tab, &BookViewModel::layoutChanged, this, [this, tab] {
+        if (tab == book()) {
+            updateActions();
+        }
+    });
+    connect(tab, &BookViewModel::selectionChanged, this, [this, tab] {
+        if (tab == book()) {
+            updateActions();
+        }
+    });
+    connect(tab, &BookViewModel::searchChanged, this, [this, tab] {
+        if (tab == book()) {
+            updateActions();
+        }
+    });
+    syncingTabs_ = true;
+    tabs_->insertTab(index, tab->title());
+    tabs_->setTabToolTip(index, tab->path());
+    tabs_->setVisible(true);
+    syncingTabs_ = false;
+}
+
+void folio::ui::MainWindow::removeTab(int index)
+{
+    BookPane* pane = panes_[static_cast<std::size_t>(index)];
+    panes_.erase(panes_.begin() + index);
+    syncingTabs_ = true;
+    tabs_->removeTab(index);
+    tabs_->setVisible(tabs_->count() > 0);
+    syncingTabs_ = false;
+    stack_->removeWidget(pane);
+    pane->deleteLater();
+}
+
+void folio::ui::MainWindow::updateTab(int index)
+{
+    if (BookViewModel* tab = viewModel_.book(index)) {
+        tabs_->setTabText(index, tab->title());
+        tabs_->setTabToolTip(index, tab->path());
+    }
+    if (index == viewModel_.currentIndex()) {
+        currentChanged(index);
+    }
+}
+
+void folio::ui::MainWindow::currentChanged(int index)
+{
+    syncingTabs_ = true;
+    tabs_->setCurrentIndex(index);
+    syncingTabs_ = false;
+    BookPane* pane = index >= 0 && index < static_cast<int>(panes_.size()) ? panes_[static_cast<std::size_t>(index)]
+                                                                          : nullptr;
+    stack_->setCurrentWidget(pane ? static_cast<QWidget*>(pane) : startPage_);
+    contents_->setBook(book());
+    search_->setBook(book());
+    if (PageView* view = pages(); view && isActiveWindow()) {
+        view->setFocus();
+    }
+    updateTitle();
+    updateActions();
+    updatePlace();
+}
+
+void folio::ui::MainWindow::updateTitle()
+{
+    const QString app = titania::identity().name;
+    const BookViewModel* current = book();
+    if (!current) {
+        setWindowTitle(app);
+        return;
+    }
+    const QString format = current->formatName();
+    setWindowTitle(format.isEmpty() ? QStringLiteral("%1 - %2").arg(current->title(), app)
+                                    : QStringLiteral("%1 (%2) - %3").arg(current->title(), format, app));
+}
+
+void folio::ui::MainWindow::updateActions()
+{
+    BookViewModel* current = book();
+    const bool any = viewModel_.count() > 0;
+    const bool paged = current && current->state() == BookViewModel::State::Open && current->isPaged();
+    closeBook_->setEnabled(any);
+    closeOthers_->setEnabled(viewModel_.count() > 1);
+    closeAll_->setEnabled(any);
+    nextTab_->setEnabled(viewModel_.count() > 1);
+    previousTab_->setEnabled(viewModel_.count() > 1);
+    copy_->setEnabled(paged && current->hasSelection());
+    find_->setEnabled(paged);
+    const bool hits = paged && !current->searchResults()->hits().empty();
+    findNext_->setEnabled(hits);
+    findPrevious_->setEnabled(hits);
+    for (QAction* action : {zoomIn_, zoomOut_, actualSize_, fitWidth_, fitPage_, twoPages_, rightToLeft_}) {
+        action->setEnabled(paged);
+    }
+    for (QAction* action : bookActions_) {
+        action->setEnabled(paged);
+    }
+    const double zoom = paged ? current->zoom() : -100;
+    actualSize_->setChecked(zoom == PageLayout::actualSize);
+    fitWidth_->setChecked(zoom == PageLayout::fitWidth);
+    fitPage_->setChecked(zoom == PageLayout::fitPage);
+    twoPages_->setChecked(paged && current->twoPages());
+    rightToLeft_->setChecked(paged && current->rightToLeft());
+    updatePlace();
+}
+
+void folio::ui::MainWindow::updatePlace()
+{
+    const BookViewModel* current = book();
+    const bool paged = current && current->state() == BookViewModel::State::Open && current->isPaged();
+    location_->setText(paged ? current->location() : QString());
+    zoom_->setText(paged ? zoomText(current->zoom(), current->effectiveScale()) : QString());
+    location_->setVisible(paged);
+    zoom_->setVisible(paged);
+}
+
+folio::BookViewModel* folio::ui::MainWindow::book() const
+{
+    return viewModel_.currentBook();
+}
+
+folio::ui::PageView* folio::ui::MainWindow::pages() const
+{
+    const int index = viewModel_.currentIndex();
+    return index >= 0 && index < static_cast<int>(panes_.size()) ? panes_[static_cast<std::size_t>(index)]->pageView()
+                                                                 : nullptr;
 }
 
 void folio::ui::MainWindow::showSettings()
 {
     if (!settings_) {
         settings_ = new titania::SettingsWindow(this);
+        auto* reopen = new QCheckBox(QStringLiteral("Reopen the books that were open when Folio closed"), settings_);
+        reopen->setChecked(viewModel_.reopenBooks());
+        connect(reopen, &QCheckBox::toggled, &viewModel_, &MainViewModel::setReopenBooks);
+        settings_->addSection(QStringLiteral("Reading"))->addWidget(reopen);
     }
     settings_->present();
+}
+
+void folio::ui::MainWindow::present()
+{
+    if (isMinimized()) {
+        showNormal();
+    }
+    show();
+    raise();
+    activateWindow();
+}
+
+void folio::ui::MainWindow::dragEnterEvent(QDragEnterEvent* event)
+{
+    if (!readableFiles(event->mimeData()).isEmpty()) {
+        event->acceptProposedAction();
+    }
+}
+
+void folio::ui::MainWindow::dropEvent(QDropEvent* event)
+{
+    const QStringList files = readableFiles(event->mimeData());
+    if (!files.isEmpty()) {
+        event->acceptProposedAction();
+        viewModel_.open(files);
+    }
 }
 
 void folio::ui::MainWindow::restoreLayout()
 {
     const QSettings settings;
+    docks_->restoreState(settings.value(QStringLiteral("window/docks")).toByteArray());
     if (restoreGeometry(settings.value(QStringLiteral("window/geometry")).toByteArray())) {
-        restoreState(settings.value(QStringLiteral("window/state")).toByteArray());
         return;
     }
     resize(1280, 800);
@@ -75,19 +700,27 @@ void folio::ui::MainWindow::closeEvent(QCloseEvent* event)
 {
     QSettings settings;
     settings.setValue(QStringLiteral("window/geometry"), saveGeometry());
-    settings.setValue(QStringLiteral("window/state"), saveState());
+    settings.setValue(QStringLiteral("window/docks"), docks_->saveState());
+    viewModel_.shutdown();
     if (settings_) {
         settings_->close();
     }
     event->accept();
 }
 
+int folio::ui::MainWindow::drawnPages() const
+{
+    const PageView* view = pages();
+    return view ? view->drawnPages() : 0;
+}
+
 bool folio::ui::MainWindow::smokeTest()
 {
     const auto menus = menuBar()->actions();
-    if (menus.size() != 2 || status_->text() != QStringLiteral("Ready")) {
+    if (menus.size() != 5 || stack_->currentWidget() != startPage_ || !contentsDock_ || !searchDock_) {
         return false;
     }
+    fillRecentMenu();
     showSettings();
     const bool settingsShown = settings_ && settings_->isVisible()
         && settings_->windowTitle() == QStringLiteral("Settings - %1").arg(titania::identity().name);

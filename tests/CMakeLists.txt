@@ -41,8 +41,13 @@ if(TITANIA_BUILD_GUI)
     target_link_libraries(viewmodel_tests PRIVATE viewmodels core Catch2::Catch2)
     titania_set_warnings(viewmodel_tests)
     add_test(NAME viewmodels.main COMMAND viewmodel_tests)
+    set_tests_properties(viewmodels.main PROPERTIES
+        FIXTURES_REQUIRED books
+        ENVIRONMENT "FOLIO_FIXTURES=${FOLIO_FIXTURES};FOLIO_TEST_PDFIUM=${FOLIO_TEST_PDFIUM}")
     titania_qt_test_environment(viewmodels.main)
 
     titania_add_smoke_test(app)
+    set_property(TEST app.smoke APPEND PROPERTY ENVIRONMENT "FOLIO_FIXTURES=${FOLIO_FIXTURES}")
+    set_property(TEST app.smoke APPEND PROPERTY FIXTURES_REQUIRED books)
     titania_add_style_check("${PROJECT_SOURCE_DIR}/app" "${PROJECT_SOURCE_DIR}/viewmodels")
 endif()

@@ -13,7 +13,7 @@ FetchContent_Declare(titania_ui
 )
 FetchContent_MakeAvailable(titania_ui)
 include("${titania_ui_SOURCE_DIR}/cmake/TitaniaBuild.cmake")
-titania_configure_project()
+titania_configure_project(QT_COMPONENTS Network)
 include(CTest)
 
 # The core is Rust (core/domain, core/bridge) and so is the CLI (cli/): Cargo builds both.
@@ -24,6 +24,7 @@ add_subdirectory(core)
 add_subdirectory(core_c)
 
 if(TITANIA_BUILD_GUI)
+    set(TITANIA_UI_DOCKING ON)
     add_subdirectory("${titania_ui_SOURCE_DIR}" "${titania_ui_BINARY_DIR}")
     add_subdirectory(viewmodels)
     add_subdirectory(app)

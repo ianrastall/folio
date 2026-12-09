@@ -8,7 +8,14 @@
 | `core_c` | C++ | `core` | Versioned C ABI (`folio_c.dll`) for consumers outside this repository |
 | `cli` (`folio-cli`) | Rust | `folio_core` | Headless operations, test books and benchmarks |
 | `viewmodels` | C++ | `core`, Qt Core and Gui | State, commands and item models |
-| `app` | C++ | `viewmodels`, `titania::ui`, Qt Widgets | The `Folio.exe` desktop app |
+| `app` | C++ | `viewmodels`, `titania::ui`, `titania::ui_docking`, Qt Widgets and Network | The `Folio.exe` desktop app |
+
+## View models and app
+
+- `CoreHost` imports Jupiter Folio's data once and creates the one `folio::core::Core` on a worker, so the window shows at once. `MainViewModel` holds the tabs (`BookViewModel`, one per open book), the recent list and the session; it reopens last session's books behind a crash guard (a `reopening` marker in the data folder, removed 20 s after every book has answered or on a clean exit).
+- `BookViewModel` opens its book, draws pages, searches page by page and selects text on its own worker threads (`workers.hpp`: `TaskQueue`, `LatestJob`). Results come back to the GUI thread queued and are dropped if the tab is gone. The place is saved 1.5 s after the reader stops moving and when the tab closes.
+- `PageLayout` places the pages of a paged book: rows (one page, or with two pages the cover alone, portrait pairs and spreads alone), fit width and fit page per page, set zooms, and Actual size with one row per screen. It is plain C++ and tested on its own.
+- `app`: `MainWindow` (tabs, ADS panes Contents and Search, menus, status bar, drag and drop), `PageView` (draws the rows it shows, asks for the pages nearest the current one first at the screen's pixel density, under 48 MP each, and keeps the pages near the view), `SingleInstance` (a second start hands its files to the first through a per-user local socket).
 
 Cargo builds the Rust targets from CMake (`cmake/Cargo.cmake`). The core is used from any thread and works on the calling thread, so view models call it from workers. PDFium (`pdfium.dll`) is loaded by the core at run time from beside the executable. The app's AppUserModelID is `Titania.Folio`. Settings live under `HKCU\Software\Titania\Folio`; the library and OCR readings under `%LOCALAPPDATA%\Titania\Folio`.
 
@@ -22,6 +29,6 @@ Cargo builds the Rust targets from CMake (`cmake/Cargo.cmake`). The core is used
 | `core.cpp` | The core through `core.h` and `core.hpp`, including struct layouts |
 | `c_abi.version` | The C ABI from a C caller |
 | `cli.version` | The CLI reports the project version |
-| `viewmodels.main` | The main view model under `QCoreApplication` |
-| `app.smoke` | The app starts offscreen, opens Settings and exits |
+| `viewmodels.main` | Page layout, zoom steps, the Jupiter import, and the main view model opening, searching and reopening the fixture books |
+| `app.smoke` | The app starts offscreen with its settings and library in a temporary folder, opens Settings, opens `long.pdf` and waits for pages to be drawn |
 | `style.check` | `app` and `viewmodels` follow the Titania style rules |

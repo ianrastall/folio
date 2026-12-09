@@ -1,32 +1,106 @@
 #pragma once
 
+#include <folio/book_view_model.hpp>
+#include <folio/core_host.hpp>
+#include <folio/item_models.hpp>
+
 #include <QObject>
 #include <QString>
+#include <QStringList>
+#include <QTimer>
+
+#include <memory>
+#include <vector>
 
 namespace folio {
 
-// State and commands for the main window. Links Qt Core and Gui only; widgets bind to it.
+class TaskQueue;
+
+// The reader window's state: the open books (tabs), the recent list and the session. Links Qt
+// Core and Gui only; widgets bind to it.
 class MainViewModel final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
 
 public:
-    explicit MainViewModel(QObject* parent = nullptr);
+    explicit MainViewModel(CoreHost::Paths paths = CoreHost::defaultPaths(), QObject* parent = nullptr);
+    ~MainViewModel() override;
 
     // The release version, available before any QApplication exists.
     [[nodiscard]] static QString applicationVersion();
+    // "Books (*.pdf *.epub …);;PDF (*.pdf);;…" for the Open dialog.
+    [[nodiscard]] static QString openFilter();
+    // Whether a dropped or passed file has an extension Folio reads.
+    [[nodiscard]] static bool isReadable(const QString& path);
+
+    // Starts the core and, when reopening is on, reopens last session's books.
+    void start();
+    // Saves every open book's place and stops; call before the window closes.
+    void shutdown();
 
     [[nodiscard]] QString version() const;
     [[nodiscard]] QString status() const;
+    [[nodiscard]] bool isReady() const noexcept { return host_.isReady(); }
+
+    // Opens each book in a tab of its own, or selects its tab when it is already open.
+    void open(const QStringList& paths);
+    void close(int index);
+    void closeOthers(int index);
+    void closeAll();
+    void moveTab(int from, int to);
+    void select(int index);
+
+    [[nodiscard]] int count() const noexcept { return static_cast<int>(tabs_.size()); }
+    [[nodiscard]] BookViewModel* book(int index) const;
+    [[nodiscard]] int currentIndex() const noexcept { return current_; }
+    [[nodiscard]] BookViewModel* currentBook() const { return book(current_); }
+
+    [[nodiscard]] RecentBooksModel* recentBooks() noexcept { return &recent_; }
+    [[nodiscard]] const QString& recentProblem() const noexcept { return recentProblem_; }
+    void clearRecent();
+
+    [[nodiscard]] bool reopenBooks() const;
+    void setReopenBooks(bool on);
+    // Reopens the books that were open when Folio last stopped while reopening them.
+    void reopenSkippedBooks();
 
 signals:
     void statusChanged();
+    void tabInserted(int index);
+    void tabRemoved(int index);
+    void tabMoved(int from, int to);
+    void tabChanged(int index);
+    void currentChanged(int index);
+    // A book could not be opened; its tab is gone.
+    void openFailed(const QString& path, const BookViewModel::Problem& problem);
+    // Folio stopped while reopening last session's books, so they were not reopened.
+    void reopenSkipped(int count);
+    void problem(const QString& title, const QString& message);
+    void recentChanged();
 
 private:
+    void ready();
+    void refreshRecent();
+    void saveSession();
+    void finishReopening();
     void setStatus(const QString& status);
+    [[nodiscard]] int indexOf(const QString& path) const;
+    [[nodiscard]] QString markerPath() const;
 
+    CoreHost host_;
+    std::vector<BookViewModel*> tabs_;
+    int current_ = -1;
+    QStringList pending_; // asked for before the core was ready
+    QString pendingActive_;
+    RecentBooksModel recent_;
+    QString recentProblem_;
     QString status_;
+    QStringList skipped_;
+    int reopening_ = 0; // books of the last session still opening
+    QTimer reopenTimer_;
+    bool restoring_ = false;
+    std::unique_ptr<TaskQueue> worker_;
 };
 
 }
