@@ -10,7 +10,7 @@ Porting Jupiter Folio (`D:\jupiter\folio`, 0.20.1) to Titania. The plan, decisio
 - The core bridge gains `fc_ocr_page` and `fc_export_book`.
 - Tesseract 5.4.0 (UB Mannheim build) and its English models are fetched at configure by `cmake/Fetch-Tesseract.ps1`, moved from Jupiter with the same pins, into `build\tesseract`, and copied to `bin\tesseract`. Setup installs the folder and the licences of the DLLs Tesseract loads in `licenses\tesseract`. Unpacking needs 7-Zip and MSYS2's `strip`.
 - titania-ui 0.4.0 (pushed with its tag): Setup's `-Files` may name a folder of `bin`, installed at the same relative path, and `-Notices` a folder of licences. Folio pins v0.4.0 and configures from GitHub without an override.
-- The core still starts `tesseract.exe` itself, as in Jupiter: it is a step of the OCR algorithm, isolated in a process so a crash in it cannot reach the app. The stack standard puts child processes in `services`; a proposed change to the standard is pending Ian's decision.
+- The core starts `tesseract.exe` itself, as in Jupiter: it is a step of the OCR algorithm, isolated in a process so a crash in it cannot reach the app. The stack standard (§1) now allows a core to run a helper program it ships with; `services` keeps the child processes and downloads the user starts or sees.
 
 ### Tests
 
