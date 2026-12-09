@@ -11,6 +11,7 @@ class QLabel;
 class QListView;
 class QMenu;
 class QPushButton;
+class QShortcut;
 class QStackedWidget;
 class QTabBar;
 
@@ -61,6 +62,7 @@ protected:
     void closeEvent(QCloseEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     QWidget* buildCentral();
@@ -85,6 +87,9 @@ private:
     void showNotice(const QString& title, const QString& text, const QString& actionText = {},
         std::function<void()> action = {});
     void toggleFullScreen();
+    void showShortcuts();
+    // Whether the current book's pages run right to left, where Left turns forward.
+    [[nodiscard]] bool readingRightToLeft() const;
     void fillRecentMenu();
 
     void insertTab(int index);
@@ -151,6 +156,8 @@ private:
     std::function<void()> noticeAction_;
     bool ocrProblemShown_ = false;
     bool wasMaximized_ = false;
+    QShortcut* leaveFullScreen_ = nullptr;
+    std::function<void()> problemAction_;
 
     QPointer<titania::SettingsWindow> settings_;
 };

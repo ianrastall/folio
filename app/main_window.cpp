@@ -38,7 +38,13 @@
 #include <QMenuBar>
 #include <QMimeData>
 #include <QPushButton>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QGridLayout>
+#include <QMouseEvent>
 #include <QScreen>
+#include <QScrollArea>
+#include <QShortcut>
 #include <QSettings>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -121,8 +127,22 @@ folio::ui::MainWindow::MainWindow(MainViewModel& viewModel, QWidget* parent)
     });
     connect(&viewModel_, &MainViewModel::openFailed, this,
         [this](const QString& path, const BookViewModel::Problem& problem) {
-            problem_->show(problem.title, QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), problem.message));
+            const QString text = QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), problem.message);
+            // Folio does not remove DRM: it names the app that opens the book and offers Open with.
+            if (problem.kind == core::ErrorKind::Drm) {
+                problemAction_ = [this, path] { openWithAnotherApp(path, this); };
+                problem_->show(problem.title, text, QStringLiteral("Open with another app…"));
+            } else {
+                problemAction_ = {};
+                problem_->show(problem.title, text);
+            }
         });
+    connect(problem_, &MessageStrip::actionClicked, this, [this] {
+        problem_->hide();
+        if (const auto action = std::exchange(problemAction_, {})) {
+            action();
+        }
+    });
     connect(&viewModel_, &MainViewModel::problem, this,
         [this](const QString& title, const QString& message) { problem_->show(title, message); });
     connect(&viewModel_, &MainViewModel::reopenSkipped, this, [this](int count) {
@@ -197,6 +217,7 @@ QWidget* folio::ui::MainWindow::buildCentral()
     tabs_->setUsesScrollButtons(true);
     tabs_->setAccessibleName(QStringLiteral("Open books"));
     tabs_->hide();
+    tabs_->installEventFilter(this);
     layout->addWidget(tabs_);
 
     stack_ = new QStackedWidget(central);
@@ -339,7 +360,7 @@ void folio::ui::MainWindow::buildMenus()
     connect(export_, &QAction::triggered, this, &MainWindow::exportBook);
     file->addSeparator();
     closeBook_ = file->addAction(QStringLiteral("Close book"));
-    closeBook_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_W));
+    closeBook_->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_W), QKeySequence(Qt::CTRL | Qt::Key_F4)});
     connect(closeBook_, &QAction::triggered, this, [this] { viewModel_.close(viewModel_.currentIndex()); });
     closeOthers_ = file->addAction(QStringLiteral("Close other books"));
     connect(closeOthers_, &QAction::triggered, this, [this] { viewModel_.closeOthers(viewModel_.currentIndex()); });
@@ -453,11 +474,12 @@ void folio::ui::MainWindow::buildMenus()
     });
     view->addSeparator();
     nextTab_ = view->addAction(QStringLiteral("Next tab"));
-    nextTab_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Tab));
+    nextTab_->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageDown)});
     connect(nextTab_, &QAction::triggered, this,
         [this] { viewModel_.select((viewModel_.currentIndex() + 1) % viewModel_.count()); });
     previousTab_ = view->addAction(QStringLiteral("Previous tab"));
-    previousTab_->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab));
+    previousTab_->setShortcuts(
+        {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageUp)});
     connect(previousTab_, &QAction::triggered, this, [this] {
         viewModel_.select((viewModel_.currentIndex() + viewModel_.count() - 1) % viewModel_.count());
     });
@@ -467,28 +489,37 @@ void folio::ui::MainWindow::buildMenus()
     fullScreen_->setShortcut(QKeySequence(Qt::Key_F11));
     connect(fullScreen_, &QAction::triggered, this, &MainWindow::toggleFullScreen);
     addAction(fullScreen_);
+    // Escape leaves full screen; otherwise it stays with the field or pane that has focus.
+    leaveFullScreen_ = new QShortcut(QKeySequence(Qt::Key_Escape), this, this, &MainWindow::toggleFullScreen);
+    leaveFullScreen_->setEnabled(false);
 
     QMenu* bookMenu = menuBar()->addMenu(QStringLiteral("&Book"));
-    const auto bookAction = [&](const QString& text, const QKeySequence& key, void (ReaderPane::*move)()) {
+    // Right and Left follow the pages: when they run right to left, Left turns forward.
+    const auto bookAction = [&](const QString& text, const QList<QKeySequence>& keys, void (ReaderPane::*move)(),
+                                void (ReaderPane::*mirrored)() = nullptr) {
         QAction* action = bookMenu->addAction(text);
-        action->setShortcut(key);
+        action->setShortcuts(keys);
         bookShortcut(action);
-        connect(action, &QAction::triggered, this, [this, move] {
+        connect(action, &QAction::triggered, this, [this, move, mirrored] {
             if (ReaderPane* pageView = reader()) {
-                (pageView->*move)();
+                (pageView->*(mirrored && readingRightToLeft() ? mirrored : move))();
             }
         });
         bookActions_.push_back(action);
         return action;
     };
-    bookAction(QStringLiteral("Next page"), QKeySequence(Qt::Key_Right), &ReaderPane::nextPage);
-    bookAction(QStringLiteral("Previous page"), QKeySequence(Qt::Key_Left), &ReaderPane::previousPage);
+    bookAction(QStringLiteral("Next page"), {QKeySequence(Qt::Key_Right)}, &ReaderPane::nextPage, &ReaderPane::previousPage);
+    bookAction(QStringLiteral("Previous page"), {QKeySequence(Qt::Key_Left)}, &ReaderPane::previousPage, &ReaderPane::nextPage);
     bookMenu->addSeparator();
-    bookAction(QStringLiteral("Next chapter"), QKeySequence(Qt::CTRL | Qt::Key_Right), &ReaderPane::nextChapter);
-    bookAction(QStringLiteral("Previous chapter"), QKeySequence(Qt::CTRL | Qt::Key_Left), &ReaderPane::previousChapter);
+    bookAction(QStringLiteral("Next chapter"), {QKeySequence(Qt::CTRL | Qt::Key_Right)}, &ReaderPane::nextChapter,
+        &ReaderPane::previousChapter);
+    bookAction(QStringLiteral("Previous chapter"), {QKeySequence(Qt::CTRL | Qt::Key_Left)}, &ReaderPane::previousChapter,
+        &ReaderPane::nextChapter);
     bookMenu->addSeparator();
-    bookAction(QStringLiteral("Beginning of book"), QKeySequence(Qt::Key_Home), &ReaderPane::goToStart);
-    bookAction(QStringLiteral("End of book"), QKeySequence(Qt::Key_End), &ReaderPane::goToEnd);
+    bookAction(QStringLiteral("Beginning of book"), {QKeySequence(Qt::Key_Home), QKeySequence(Qt::CTRL | Qt::Key_Home)},
+        &ReaderPane::goToStart);
+    bookAction(QStringLiteral("End of book"), {QKeySequence(Qt::Key_End), QKeySequence(Qt::CTRL | Qt::Key_End)},
+        &ReaderPane::goToEnd);
     bookMenu->addSeparator();
     goToPage_ = bookMenu->addAction(QStringLiteral("Go to page…"));
     goToPage_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_G));
@@ -503,6 +534,10 @@ void folio::ui::MainWindow::buildMenus()
     });
 
     QMenu* help = menuBar()->addMenu(QStringLiteral("&Help"));
+    QAction* shortcuts = help->addAction(QStringLiteral("Keyboard shortcuts"));
+    shortcuts->setShortcut(QKeySequence::HelpContents);
+    connect(shortcuts, &QAction::triggered, this, &MainWindow::showShortcuts);
+    help->addSeparator();
     QAction* about = help->addAction(QStringLiteral("&About %1").arg(titania::identity().name));
     connect(about, &QAction::triggered, this, [this] { titania::showAbout(this); });
 }
@@ -758,6 +793,92 @@ void folio::ui::MainWindow::toggleFullScreen()
         showFullScreen();
     }
     fullScreen_->setChecked(isFullScreen());
+    leaveFullScreen_->setEnabled(isFullScreen());
+}
+
+bool folio::ui::MainWindow::readingRightToLeft() const
+{
+    const BookViewModel* current = book();
+    return current && current->state() == BookViewModel::State::Open && current->isPaged() && current->rightToLeft();
+}
+
+void folio::ui::MainWindow::showShortcuts()
+{
+    static constexpr std::pair<const char*, const char*> rows[] = {
+        {"Right / Left", "Next or previous page (the other way round when reading right to left)"},
+        {"Page Down / Page Up, Space / Shift+Space",
+            "Down or up a screen (PDF-style books); next or previous page (EPUB-style books)"},
+        {"Down / Up", "Scroll a little (PDF-style books); next or previous page (EPUB-style books)"},
+        {"Ctrl+Right / Ctrl+Left", "Next or previous chapter (PDF-style books) or section (EPUB-style books)"},
+        {"Home / End", "Beginning or end of the book (also Ctrl+Home / Ctrl+End)"},
+        {"Ctrl+G", "Go to a page (PDF-style books)"},
+        {"Ctrl++ / Ctrl+- / Ctrl+0", "Zoom in, zoom out, actual size (EPUB-style books: text size)"},
+        {"Ctrl+1 / Ctrl+2", "Fit width, fit page (PDF-style books)"},
+        {"Ctrl+B", "Show or hide the Contents pane"},
+        {"Ctrl+F", "Find text in the book"},
+        {"F3 / Shift+F3", "Next or previous match"},
+        {"Ctrl+C", "Copy the selected text; drag across a page to select, double-click for a word"},
+        {"Ctrl+O", "Open books, each in its own tab"},
+        {"Ctrl+E", "Export the book's text as Markdown, plain text or Word"},
+        {"Ctrl+W", "Close the book in the current tab (also Ctrl+F4); a middle click on a tab also closes it"},
+        {"Ctrl+Tab / Ctrl+Shift+Tab", "Next or previous tab (also Ctrl+Page Down / Ctrl+Page Up)"},
+        {"F11", "Full screen; Escape leaves it"},
+        {"Ctrl+,", "Settings"},
+        {"F1", "This list"},
+        {"Browse: drag a snapshot", "Move around the page"},
+        {"Browse: Ctrl+wheel over a snapshot", "Zoom the snapshot"},
+        {"Browse: wheel over the copy groups", "Previous or next group"},
+    };
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Keyboard shortcuts"));
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(12);
+    auto* list = new QWidget;
+    auto* grid = new QGridLayout(list);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(24);
+    grid->setVerticalSpacing(8);
+    grid->setColumnStretch(1, 1);
+    QFont strong = dialog.font();
+    strong.setWeight(QFont::DemiBold);
+    int row = 0;
+    for (const auto& [keys, action] : rows) {
+        auto* key = new QLabel(QString::fromUtf8(keys), list);
+        key->setFont(strong);
+        key->setWordWrap(true);
+        key->setMaximumWidth(240);
+        auto* text = new QLabel(QString::fromUtf8(action), list);
+        text->setWordWrap(true);
+        grid->addWidget(key, row, 0, Qt::AlignTop);
+        grid->addWidget(text, row, 1, Qt::AlignTop);
+        ++row;
+    }
+    auto* scroll = new QScrollArea(&dialog);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(list);
+    layout->addWidget(scroll, 1);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.resize(720, 600);
+    dialog.exec();
+}
+
+bool folio::ui::MainWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    // A middle click on a tab closes its book.
+    if (watched == tabs_ && event->type() == QEvent::MouseButtonRelease) {
+        const auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() == Qt::MiddleButton) {
+            if (const int index = tabs_->tabAt(mouse->position().toPoint()); index >= 0) {
+                viewModel_.close(index);
+                return true;
+            }
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void folio::ui::MainWindow::insertTab(int index)
@@ -961,6 +1082,15 @@ void folio::ui::MainWindow::showSettings()
         reading->addWidget(buildReflowableSettings(settings_));
         QVBoxLayout* watched = settings_->addSection(QStringLiteral("Watched folders"));
         watched->addWidget(buildWatchedFolders(settings_));
+        QVBoxLayout* apps = settings_->addSection(QStringLiteral("Default apps"));
+        auto* about = new QLabel(QStringLiteral("Folio is listed under Open with for every format it reads. Windows "
+                                                "Settings can make it the default for any of them."),
+            settings_);
+        about->setWordWrap(true);
+        apps->addWidget(about);
+        auto* defaults = new QPushButton(QStringLiteral("Open Default apps for Folio"), settings_);
+        connect(defaults, &QPushButton::clicked, this, [] { openDefaultApps(); });
+        apps->addWidget(defaults, 0, Qt::AlignLeft);
     }
     settings_->present();
 }
@@ -1075,6 +1205,17 @@ bool folio::ui::MainWindow::smokeTest()
     const auto menus = menuBar()->actions();
     if (menus.size() != 5 || stack_->currentWidget() != startPage_ || !contentsDock_ || !searchDock_) {
         return false;
+    }
+    // No two commands share a key.
+    QSet<QString> keys;
+    for (const QAction* action : findChildren<QAction*>()) {
+        for (const QKeySequence& key : action->shortcuts()) {
+            if (!key.isEmpty() && keys.contains(key.toString(QKeySequence::PortableText))) {
+                std::fprintf(stderr, "Shortcut used twice: %s\n", qPrintable(key.toString()));
+                return false;
+            }
+            keys.insert(key.toString(QKeySequence::PortableText));
+        }
     }
     fillRecentMenu();
     showSettings();

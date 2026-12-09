@@ -21,6 +21,8 @@ Source: `D:\jupiter\folio` at 0.20.1 (Rust core, WinUI shell). Target: this repo
 
 ## Phases
 
+All six phases are done (8 December 2026).
+
 Each phase ends with both presets passing (including `cargo test`, Clippy and rustfmt through CTest), the installer built, `installer\test.ps1` passing, Release timings in `HANDOFF.md`, an install on Ian's machine and a pause.
 
 1. **Core and build.** Move the Cargo workspace (`core/domain`, `cli`), `rust-toolchain.toml`, fixtures and tests. CMake drives Cargo for both presets. Write `core.h`/`core.hpp` for opening a book, its info, contents, rendering a page into a caller buffer and the library. Point `cli.version`, `core.*` and `c_abi.*` at the Rust side. PDFium fetch and deployment.

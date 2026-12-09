@@ -2,6 +2,25 @@
 
 Porting Jupiter Folio (`D:\jupiter\folio`, 0.20.1) to Titania. The plan, decisions and phases are in [docs/port-plan.md](docs/port-plan.md).
 
+## 8 December 2026 · 0.21.0 · phase 6, finish
+
+The port is complete: the Titania Folio does what Jupiter Folio 0.20.1 did, on the Titania stack.
+
+- Setup lists Folio under Open with for every extension the core reads (44, from `folio-cli formats`, so the list follows `FORMATS`) and in Settings > Apps > Default apps, through ProgID `Titania.Folio.Book` and the capabilities under `HKCU\Software\Titania\Folio\Capabilities`. It never takes a default. Uninstall removes the entries and keeps the settings beside them. This is titania-ui 0.5.0's new `-FileTypes`, `-FileTypeName` and `-AppDescription`; `Test-TitaniaInstall.ps1` checks the entries and their removal. Folio pins v0.5.0, which is committed and tagged in `D:\titania\titania-ui` but not pushed yet: until it is, configure with `-DFETCHCONTENT_SOURCE_DIR_TITANIA_UI=D:/titania/titania-ui`. The stack standard's delivery section now describes file types.
+- Settings > Default apps opens Windows Settings at Folio's page. A book with DRM offers Open with another app…, Windows' Open with dialog, which never changes a default.
+- The keyboard map is Jupiter's: Help > Keyboard shortcuts (F1) lists it; Ctrl+F4 closes a book, Ctrl+Page Down and Ctrl+Page Up change tabs, Ctrl+Home and Ctrl+End go to the start and end, Escape leaves full screen, a middle click closes a tab, and Right and Left (with Ctrl, chapters) turn the other way when a book reads right to left. The smoke test fails if two commands share a key.
+- `folio-cli formats` lists the extensions. The smoke test can open another paged book first (`FOLIO_SMOKE_PAGED`) for timings.
+- Measured against Jupiter: the cores are the same, and the two CLIs agree within a few milliseconds on every command (Performance). Setup is 37.4 MB against Jupiter's 94.3 MB, and the installed app 107 MB in 90 files against 336 MB in 561.
+- Jupiter Folio 0.17.0 was once installed in the same folder (`%LOCALAPPDATA%\Programs\Folio`), so its uninstall entry, ProgID `Folio.Book`, `HKCU\Software\IanRastall\Folio` and its Open with values remain on Ian's machine, and its uninstaller has been replaced by Folio's. Removing them by hand is safe; nothing in the Titania Folio uses them.
+
+### Tests
+
+Both presets: 10 of 10 pass. `app.smoke` also checks that no two commands share a shortcut.
+
+### Delivery
+
+`installer	est.ps1` passed: the temporary install registered 44 file types for Open with and Default apps under `Titania.Folio.Book`, ran the smoke test without the Qt SDK on PATH, and removed the registrations on uninstall. The phase 5 install was removed (its settings stayed), then `FolioSetup.exe` (37.4 MB) installed silently, Default apps lists Folio with its 44 types, and Folio started from the Start shortcut.
+
 ## 8 December 2026 · 0.21.0 · phase 5, Browse
 
 - File > Browse opens a window of its own that shows candidate copies side by side, as in Jupiter: Choose books…, Books of this type in this folder, Books with this name in this folder (both need an open book), Find books in a folder… and Watched folders (Settings opens if none are set). At most 300 books are shown.
@@ -118,3 +137,25 @@ Release, 16 logical processors, `folio-cli` on the generated 240-page `long.pdf`
 | The same six redrawn at 200% (a zoom change) | 396 ms |
 | `Folio.exe --smoke-test`: three fixture books in Browse, each card drawn (on screen) | 63–72 ms |
 | `Folio.exe --smoke-test` with `FOLIO_SMOKE_BROWSE_FOLDER`: build 300 cards, then lay them out | 208–232 ms, 22–23 ms |
+| `Folio.exe --smoke-test` with `FOLIO_SMOKE_PAGED` (on screen, 1280 × 800): open and draw the first pages of a 30-page CBZ (58 MB), a 43-page CBZ (133 MB) and the 179-page 600 dpi DjVu, three runs | 320–438 ms, 369–624 ms, 365–370 ms |
+
+### Against Jupiter Folio 0.20.1
+
+The same commands with Jupiter's release CLI (`folio.exe`, its own PDFium and Tesseract) and Folio's `folio-cli`, process start to exit, the fastest three of five runs, on Jupiter's sample files.
+
+| Command | Jupiter | Titania |
+| --- | --- | --- |
+| `info` 179-page DjVu | 24–25 ms | 24–27 ms |
+| `info` CBZ, 30 pages, 58 MB | 55–58 ms | 55–57 ms |
+| `info` CBZ, 43 pages, 133 MB | 61–64 ms | 66–73 ms |
+| `info` DOCX | 28–29 ms | 29–32 ms |
+| `info` ODT | 30–31 ms | 33–36 ms |
+| `render` CBZ page 5 at 2000 px | 548–570 ms | 555–566 ms |
+| `render` DjVu page 8 at 2000 px | 238–259 ms | 244–261 ms |
+| `search` `long.pdf` `page` | 566–623 ms | 573–602 ms |
+| `search` DOCX `network` | 26–28 ms | 28–32 ms |
+| `export` DOCX to Markdown | 30–31 ms | 31–32 ms |
+| `export` `long.pdf` to Markdown | 357–358 ms | 346–354 ms |
+| `ocr` 600 dpi DjVu page (phase 4) | 5.8 s | 5.0 s |
+| Setup | 94.3 MB | 37.4 MB |
+| Installed | 336 MB, 561 files | 107 MB, 90 files |

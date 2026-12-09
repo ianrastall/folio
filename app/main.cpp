@@ -88,17 +88,22 @@ int main(int argc, char* argv[])
                 app.exit(0);
                 return;
             }
-            viewModel.open({QDir(fixtures).filePath(QStringLiteral("long.pdf"))});
+            // FOLIO_SMOKE_PAGED: another paged book to open first, for timings.
+            QString paged = qEnvironmentVariable("FOLIO_SMOKE_PAGED");
+            if (paged.isEmpty()) {
+                paged = QDir(fixtures).filePath(QStringLiteral("long.pdf"));
+            }
+            viewModel.open({paged});
             auto* poll = new QTimer(&window);
             auto* clock = new QElapsedTimer;
             clock->start();
-            QObject::connect(poll, &QTimer::timeout, &window, [&, poll, clock, fixtures] {
+            QObject::connect(poll, &QTimer::timeout, &window, [&, poll, clock, fixtures, paged] {
                 const bool drawn = window.drawnPages() >= 2;
                 if (!drawn && clock->elapsed() < 20'000) {
                     return;
                 }
                 poll->stop();
-                std::printf("Opened long.pdf and drew its first pages in %lld ms\n",
+                std::printf("Opened %s and drew its first pages in %lld ms\n", qPrintable(QFileInfo(paged).fileName()),
                     static_cast<long long>(clock->elapsed()));
                 std::fflush(stdout);
                 if (const QString grab = qEnvironmentVariable("FOLIO_SMOKE_GRAB"); !grab.isEmpty()) {

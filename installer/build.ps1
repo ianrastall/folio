@@ -7,11 +7,16 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $root "build\$Preset"
 
+# Every extension the core reads, so Open with and Default apps always match the formats.
+$types = @(& (Join-Path $build 'bin\folio-cli.exe') formats)
+if ($LASTEXITCODE -ne 0 -or $types.Count -lt 40) { throw 'folio-cli formats did not list the file types.' }
+
 & (Join-Path (Get-TitaniaUiRoot $build) 'tools\Build-TitaniaInstaller.ps1') @App `
     -BuildDir $build `
     -Files @('Folio.exe', 'qtadvanceddocking-qt6.dll', 'folio-cli.exe', 'pdfium.dll', 'tesseract') `
     -SetupIcon (Join-Path $root 'app\resources\app.ico') `
     -OutputDir (Join-Path $root 'build\installer') `
+    -FileTypes $types -FileTypeName 'Book' -AppDescription 'Reads books, comics and documents.' `
     -Notices @(
         (Join-Path $root 'LICENSE'),
         (Join-Path $root 'THIRD_PARTY.md'),

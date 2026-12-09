@@ -64,6 +64,8 @@ enum Command {
     Ocr { book: PathBuf, pages: Vec<u32> },
     /// Writes the generated test books into a folder.
     Fixtures { folder: PathBuf },
+    /// Lists every file extension Folio reads, one per line, as Setup registers them.
+    Formats,
 }
 
 fn main() -> ExitCode {
@@ -79,6 +81,14 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<(), String> {
+    if let Command::Formats = cli.command {
+        for format in folio_core::formats::FORMATS {
+            for extension in format.extensions {
+                println!(".{extension}");
+            }
+        }
+        return Ok(());
+    }
     let pdfium = cli.pdfium.or_else(folio_core::default_pdfium_path).ok_or("The program folder is unknown.")?;
     // A throwaway library, so checking books never changes the app's recent list.
     let scratch = std::env::temp_dir().join(format!("folio-cli-{}", std::process::id()));
@@ -93,6 +103,7 @@ fn run(cli: Cli) -> Result<(), String> {
             search(&core, &book, &query, SearchOptions { match_case, whole_word })
         }
         Command::Fixtures { folder } => write_fixtures(&folder),
+        Command::Formats => unreachable!("listed before the core starts"),
         Command::Export { book, out } => export(&core, &book, &out),
         Command::Ocr { book, pages } => ocr(&core, &book, &pages),
         Command::Resource { book, path, out } => resource(&core, &book, &path, out.as_deref()),
