@@ -6,12 +6,12 @@ Porting Jupiter Folio (`D:\jupiter\folio`, 0.20.1) to Titania. The plan, decisio
 
 The port is complete: the Titania Folio does what Jupiter Folio 0.20.1 did, on the Titania stack.
 
-- Setup lists Folio under Open with for every extension the core reads (44, from `folio-cli formats`, so the list follows `FORMATS`) and in Settings > Apps > Default apps, through ProgID `Titania.Folio.Book` and the capabilities under `HKCU\Software\Titania\Folio\Capabilities`. It never takes a default. Uninstall removes the entries and keeps the settings beside them. This is titania-ui 0.5.0's new `-FileTypes`, `-FileTypeName` and `-AppDescription`; `Test-TitaniaInstall.ps1` checks the entries and their removal. Folio pins v0.5.0 (pushed with its tag) and configures from GitHub without an override. The stack standard's delivery section now describes file types.
+- Setup lists Folio under Open with for every extension the core reads (44, from `folio-cli formats`, so the list follows `FORMATS`) and in Settings > Apps > Default apps, through ProgID `Titania.Folio.Book` and the capabilities under `HKCU\Software\Titania\Folio\Capabilities`. It never takes a default. Uninstall removes the entries and keeps the settings beside them. This is titania-ui 0.5.0's `-FileTypes`, `-FileTypeName` and `-AppDescription`; `Test-TitaniaInstall.ps1` checks the entries and their removal. The stack standard's delivery section now describes file types.
 - Settings > Default apps opens Windows Settings at Folio's page. A book with DRM offers Open with another app…, Windows' Open with dialog, which never changes a default.
 - The keyboard map is Jupiter's: Help > Keyboard shortcuts (F1) lists it; Ctrl+F4 closes a book, Ctrl+Page Down and Ctrl+Page Up change tabs, Ctrl+Home and Ctrl+End go to the start and end, Escape leaves full screen, a middle click closes a tab, and Right and Left (with Ctrl, chapters) turn the other way when a book reads right to left. The smoke test fails if two commands share a key.
 - `folio-cli formats` lists the extensions. The smoke test can open another paged book first (`FOLIO_SMOKE_PAGED`) for timings.
 - Measured against Jupiter: the cores are the same, and the two CLIs agree within a few milliseconds on every command (Performance). Setup is 37.4 MB against Jupiter's 94.3 MB, and the installed app 107 MB in 90 files against 336 MB in 561.
-- Jupiter Folio 0.17.0 was once installed in the same folder (`%LOCALAPPDATA%\Programs\Folio`), so its uninstall entry, ProgID `Folio.Book`, `HKCU\Software\IanRastall\Folio` and its Open with values remain on Ian's machine, and its uninstaller has been replaced by Folio's. Removing them by hand is safe; nothing in the Titania Folio uses them.
+- Setup replaces Jupiter Folio, which used the same install folder (`%LOCALAPPDATA%\Programs\Folio`): before installing it runs Jupiter's own uninstaller silently (AppId `3E9B6A51-0C47-4C9E-9F2B-6A8D1E54F0C7`), which removes its files, Start entry and Open with and Default apps registrations and leaves `%LOCALAPPDATA%\folio`, which Folio imports on first start. If Jupiter cannot be uninstalled (it is running), Setup stops and says so. An entry left behind whose uninstaller is gone or is now Folio's, as Jupiter 0.17.0's was on Ian's machine, is removed. This is titania-ui 0.6.0's `-ReplacesAppId` and `-ReplacesName`; Folio pins v0.6.0 (pushed with its tag).
 
 ### Tests
 
@@ -19,7 +19,7 @@ Both presets: 10 of 10 pass. `app.smoke` also checks that no two commands share 
 
 ### Delivery
 
-`installer	est.ps1` passed: the temporary install registered 44 file types for Open with and Default apps under `Titania.Folio.Book`, ran the smoke test without the Qt SDK on PATH, and removed the registrations on uninstall. The phase 5 install was removed (its settings stayed), then `FolioSetup.exe` (37.4 MB) installed silently, Default apps lists Folio with its 44 types, and Folio started from the Start shortcut.
+`installer\test.ps1` passed: the temporary install registered 44 file types for Open with and Default apps under `Titania.Folio.Book`, ran the smoke test without the Qt SDK on PATH, removed the registrations on uninstall, and removed the broken Jupiter 0.17.0 entry. Then, with Folio uninstalled (its settings stayed), Jupiter Folio 0.20.1's own Setup installed 604 files with its registrations; `FolioSetup.exe` (37.5 MB) installed over it silently in 6.4 s, leaving 90 files, no Jupiter entry, ProgID or capabilities, Jupiter's library in place and Folio's settings as they were. Folio started from the Start shortcut (AppUserModelID `Titania.Folio`). Not tried: Setup while Jupiter Folio is running.
 
 ## 8 December 2026 · 0.21.0 · phase 5, Browse
 

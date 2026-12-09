@@ -8,7 +8,7 @@ include(FetchContent)
 set(TITANIA_UI_REPOSITORY "https://github.com/ianrastall/titania-ui.git" CACHE STRING "titania-ui Git repository")
 FetchContent_Declare(titania_ui
     GIT_REPOSITORY "${TITANIA_UI_REPOSITORY}"
-    GIT_TAG v0.5.0
+    GIT_TAG v0.6.0
     SOURCE_SUBDIR cmake
 )
 FetchContent_MakeAvailable(titania_ui)

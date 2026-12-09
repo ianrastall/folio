@@ -11,12 +11,15 @@ $build = Join-Path $root "build\$Preset"
 $types = @(& (Join-Path $build 'bin\folio-cli.exe') formats)
 if ($LASTEXITCODE -ne 0 -or $types.Count -lt 40) { throw 'folio-cli formats did not list the file types.' }
 
+# Jupiter Folio used the same install folder: Setup runs its uninstaller first (-ReplacesAppId), and
+# Folio imports its library and settings on first start.
 & (Join-Path (Get-TitaniaUiRoot $build) 'tools\Build-TitaniaInstaller.ps1') @App `
     -BuildDir $build `
     -Files @('Folio.exe', 'qtadvanceddocking-qt6.dll', 'folio-cli.exe', 'pdfium.dll', 'tesseract') `
     -SetupIcon (Join-Path $root 'app\resources\app.ico') `
     -OutputDir (Join-Path $root 'build\installer') `
     -FileTypes $types -FileTypeName 'Book' -AppDescription 'Reads books, comics and documents.' `
+    -ReplacesAppId '3E9B6A51-0C47-4C9E-9F2B-6A8D1E54F0C7' -ReplacesName 'Jupiter Folio' `
     -Notices @(
         (Join-Path $root 'LICENSE'),
         (Join-Path $root 'THIRD_PARTY.md'),

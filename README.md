@@ -34,6 +34,8 @@ File > Browse compares candidate copies of a book side by side, at most 300 at a
 
 Run `FolioSetup.exe` on 64-bit Windows 10 (1809 or later) or Windows 11. Setup installs for the current user without administrator rights and adds **Folio** to Start. To keep it on the taskbar, right-click the running icon and choose **Pin to taskbar**.
 
+If Jupiter Folio is installed, Setup uninstalls it first. Its library, places and settings stay, and Folio takes them over on first start. Close Jupiter Folio before running Setup.
+
 Setup lists Folio under Explorer's Open with for every format it reads, and in Settings > Apps > Default apps, where it can be made the default for any of them (File > Settings > Default apps opens that page). Setup never changes a default app. Upgrading and uninstalling keep the library, places and settings.
 
 The CLI is installed beside the app:
