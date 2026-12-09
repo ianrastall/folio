@@ -39,7 +39,8 @@ add_test(NAME cli.version COMMAND "${FOLIO_RUST_CLI}" --version)
 set_tests_properties(cli.version PROPERTIES PASS_REGULAR_EXPRESSION "^folio-cli ${PROJECT_VERSION}")
 
 if(TITANIA_BUILD_GUI)
-    add_executable(viewmodel_tests viewmodels/main_view_model_test.cpp viewmodels/chapter_layout_test.cpp)
+    add_executable(viewmodel_tests viewmodels/main_view_model_test.cpp viewmodels/chapter_layout_test.cpp
+        viewmodels/browse_test.cpp)
     target_link_libraries(viewmodel_tests PRIVATE viewmodels core Catch2::Catch2)
     titania_set_warnings(viewmodel_tests)
     add_test(NAME viewmodels.main COMMAND viewmodel_tests)

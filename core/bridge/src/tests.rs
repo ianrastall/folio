@@ -167,4 +167,7 @@ fn struct_layouts_match_core_h() {
     assert_eq!((size_of::<FcPageHit>(), size_of::<FcSelection>()), (32, 32));
     assert_eq!((size_of::<FcTextHit>(), size_of::<FcTextHits>()), (24, 16));
     assert_eq!((offset_of!(FcOcrOutcome, words), size_of::<FcOcrOutcome>()), (4, 16));
+    assert_eq!((offset_of!(FcInspection, native_width), offset_of!(FcInspection, center_y)), (16, 32));
+    assert_eq!((size_of::<FcInspection>(), size_of::<FcSample>()), (40, 24));
+    assert_eq!((offset_of!(FcCatalogMatch, title), size_of::<FcCatalogMatch>()), (8, 56));
 }

@@ -228,6 +228,52 @@ fc_status fc_ocr_page(const fc_core* core, uint64_t id, uint32_t page, fc_ocr_ou
 /* Writes the book's text to path as Markdown, plain text or Word (FC_EXPORT_*). */
 fc_status fc_export_book(const fc_core* core, uint64_t id, uint32_t format, fc_str path) FC_NOEXCEPT;
 
+/* Browse */
+
+typedef struct fc_fact {
+    fc_str label;
+    fc_str value;
+} fc_fact;
+
+typedef struct fc_inspection {
+    const fc_fact* facts;
+    size_t fact_count;
+    float native_width; /* source pixels of the whole page for a scan, or 0 */
+    float native_height;
+    uint8_t has_center; /* non-zero: the page's text area is centred at center_x, center_y (fractions) */
+    float center_x;
+    float center_y;
+} fc_inspection;
+
+/* Facts about a book and one of its pages. sample_only: only what a preview needs. */
+fc_status fc_inspect_book(
+    const fc_core* core, uint64_t id, uint32_t page, int32_t sample_only, fc_inspection** out) FC_NOEXCEPT;
+void fc_inspection_free(fc_inspection* inspection) FC_NOEXCEPT;
+
+/* Paged books: draws the part of a page between left, top, right and bottom (fractions of the page)
+   at width by height pixels, as fc_render_page does. */
+fc_status fc_render_region(const fc_core* core, uint64_t id, uint32_t page, float left, float top, float right,
+    float bottom, uint32_t width, uint32_t height, uint8_t* pixels, size_t stride) FC_NOEXCEPT;
+
+typedef struct fc_sample {
+    uint32_t index; /* the reading-order document the text comes from */
+    fc_str text;
+} fc_sample;
+
+/* Reflowable books: a sample of the text from document from on. */
+fc_status fc_sample_text(const fc_core* core, uint64_t id, uint32_t from, fc_sample** out) FC_NOEXCEPT;
+void fc_sample_free(fc_sample* sample) FC_NOEXCEPT;
+
+typedef struct fc_catalog_match {
+    uint8_t found; /* non-zero: the name identifies a book of the D&D catalog */
+    fc_str title; /* static strings */
+    fc_str edition;
+    fc_str book_type;
+} fc_catalog_match;
+
+/* The book of the bundled D&D catalog a file's name and folders identify. Needs no core. */
+fc_status fc_match_catalog(fc_str path, fc_catalog_match* out) FC_NOEXCEPT;
+
 typedef struct fc_selection {
     fc_str text;
     const fc_rect* rects;

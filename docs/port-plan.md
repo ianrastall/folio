@@ -16,7 +16,7 @@ Source: `D:\jupiter\folio` at 0.20.1 (Rust core, WinUI shell). Target: this repo
 
 ## Open points
 
-- Tesseract runs as a child process from the Rust core (`ocr/tess.rs`). The standard puts child processes in `services`. Either move the launch behind a callback that `services` serves, or record it in `docs/titania-exceptions.md`. Settle in phase 4.
+- Settled in phase 4: Tesseract runs as a child process from the Rust core (`ocr/tess.rs`). The stack standard (§1) now allows a core to run a helper program it ships with.
 - PDFium is loaded at run time by the core (libloading), pinned by SHA-256 as in Jupiter.
 
 ## Phases

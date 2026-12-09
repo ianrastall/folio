@@ -32,6 +32,7 @@ namespace folio::ui {
 
 class BookPane;
 class ContentsPane;
+class BrowseWindow;
 class MessageStrip;
 class PageView;
 class ReaderPane;
@@ -53,6 +54,8 @@ public:
     [[nodiscard]] int drawnPages() const;
     // Whether the current book is a reflowable one with its first screen shown.
     [[nodiscard]] bool reflowableShown() const;
+    // Shows these books in Browse, for the smoke test.
+    BrowseWindow* browseBooks(const QStringList& paths, const QString& description);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -69,6 +72,13 @@ private:
     void openFiles();
     void goToPage();
     void exportBook();
+    // File > Browse.
+    [[nodiscard]] BrowseWindow* browse();
+    void browseChosen();
+    void browseFolder();
+    void browseWatchedFolders();
+    [[nodiscard]] QString suggestedFolder() const;
+    [[nodiscard]] QWidget* buildWatchedFolders(QWidget* parent);
     // Follows a reading book's OCR reader once it has one.
     void watchOcr(BookViewModel* tab);
     // Shows a message in the notice strip, with an action button when `action` is given.
@@ -134,6 +144,9 @@ private:
     std::vector<QAction*> bookActions_; // the Book menu: need an open book
     QAction* goToPage_ = nullptr;
     QAction* export_ = nullptr;
+    QAction* browseType_ = nullptr;
+    QAction* browseName_ = nullptr;
+    QPointer<BrowseWindow> browse_;
     QAction* readAll_ = nullptr;
     std::function<void()> noticeAction_;
     bool ocrProblemShown_ = false;

@@ -6,6 +6,7 @@ titania_add_app(app
         main.cpp
         main_window.cpp main_window.hpp
         book_pane.cpp book_pane.hpp
+        browse_window.cpp browse_window.hpp
         message_strip.cpp message_strip.hpp
         page_view.cpp page_view.hpp
         reader_pane.hpp

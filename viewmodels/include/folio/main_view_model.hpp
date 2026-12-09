@@ -78,6 +78,16 @@ public:
     void exportBook(BookViewModel& book, QString path);
     [[nodiscard]] bool isExporting(const BookViewModel& book) const;
 
+    // The core, once started, for Browse.
+    [[nodiscard]] std::shared_ptr<const core::Core> core() const noexcept { return host_.core(); }
+    [[nodiscard]] bool isOpen(const QString& path) const { return indexOf(path) >= 0; }
+    // Browse moved a book's file (to `destination`) or sent it to the Recycle Bin (destination
+    // empty): its tab closes, and reopens from the new place.
+    void bookFileChanged(const QString& source, const QString& destination);
+    // Lists, off the GUI thread, the books in the folder of `book` of its format (any of the
+    // format's extensions) or with its file name (any readable format). Answers with browseBooks.
+    void findBooksLike(const BookViewModel& book, bool sameName);
+
 signals:
     void statusChanged();
     void tabInserted(int index);
@@ -94,6 +104,8 @@ signals:
     void exportStarted(const QString& path);
     void exported(const QString& title, const QString& path);
     void exportFailed(const QString& path, const QString& message);
+    // Books for Browse from findBooksLike, possibly none.
+    void browseBooks(const QStringList& paths, const QString& description);
 
 private:
     void ready();

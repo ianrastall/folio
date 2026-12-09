@@ -2,6 +2,24 @@
 
 Porting Jupiter Folio (`D:\jupiter\folio`, 0.20.1) to Titania. The plan, decisions and phases are in [docs/port-plan.md](docs/port-plan.md).
 
+## 8 December 2026 · 0.21.0 · phase 5, Browse
+
+- File > Browse opens a window of its own that shows candidate copies side by side, as in Jupiter: Choose books…, Books of this type in this folder, Books with this name in this folder (both need an open book), Find books in a folder… and Watched folders (Settings opens if none are set). At most 300 books are shown.
+- Each card has a 600 × 600 snapshot of page 3, page 10 or a random page (Other random pages draws others), or a sample of the text of a reflowable book. Zoom is 100–400% or Native pixels from the command row or Ctrl+wheel; dragging moves around the page. With Move together, zoom and position follow on every card, at the same place on each page. Only cards on screen are redrawn, at the screen's pixel density, one book at a time.
+- Under the snapshot: the name, the D&D catalog title and edition when the file name matches one, Best copy, the facts that tell copies apart (folder, size, dates, format, page kind, producer, version, page size, size per page; for EPUB its version, identifier, pictures, fonts and sections), Book details, and Open, Mark as best copy, Move…, Send to Recycle Bin… and Remove from this comparison.
+- Move and Recycle Bin are in the new `services` target (`MoveFileExW` that never replaces a file; `IFileOperation` to the Recycle Bin on its own thread). The Recycle Bin asks first, with Cancel as the default, and says when the book's reader tab will close. A moved book open in a tab is reopened at its new path; one sent to the Recycle Bin closes its tab. File operations wait for the preview being made, so no book is open while it moves.
+- The folder panel (folder and watched folders): Include subfolders, Refresh, Change folder…, File type, Any of these words, Specific string (with `*` and `?`), Search, the D&D catalog editions found, Multiple copies only (groups by catalog entry or by file name with copy and scan suffixes removed) with Previous, a list of groups and Next (the wheel steps through them). The index is built on a worker; unreadable subfolders are counted and reported.
+- Watched folders are set in Settings > Watched folders (Add folder…, Remove folder). While Browse shows them, a change notification on each folder refreshes the index within a second.
+- The core bridge gains `fc_inspect_book`, `fc_render_region`, `fc_sample_text` and `fc_match_catalog`.
+
+### Tests
+
+Both presets: 10 of 10 pass. `core.cpp` adds the facts, a drawn region and a text sample of the fixtures and a D&D catalog match. `viewmodels.main` (20 cases) adds the folder index (natural order, words, patterns, file types, copy stems, unreadable folders), Browse showing, marking, hiding, zooming with Move together and moving a file, and a folder search with copy groups. `app.smoke` also opens three books in Browse and waits for their cards to be drawn.
+
+### Delivery
+
+`installer	est.ps1` passed (the installed app runs its smoke test, now with Browse, without the Qt SDK on PATH). The phase 4 install was removed, then `FolioSetup.exe` (37.4 MB) installed silently, and Folio started from the Start shortcut.
+
 ## 8 December 2026 · 0.21.0 · phase 4, OCR and export
 
 - Scanned pages (PDF pages without text, DjVu without a text layer, comics, TIFF and pictures) are read by OCR in the background, as in Jupiter: once the reader has stayed on a page for 0.8 s, that page, the next two and the one before are read, one at a time. The core's cascade is unchanged (Windows OCR and Tesseract, disputed words re-read at twice the size with the best English model) and keeps each page's reading, so a page is read once. Read text of all pages (Book menu) reads the whole book from the reader's place on. The status bar says "Reading text on page 12…" or "Reading text: 40 of 179 pages". Settings > Reading turns the reading as you go off. If no engine can run, a strip says so once and nothing more is read.
@@ -94,3 +112,9 @@ Release, 16 logical processors, `folio-cli` on the generated 240-page `long.pdf`
 | The same page again, kept from the first reading (process start to output) | 41 ms |
 | `folio-cli export` *Kings and Queens* to Markdown, plain text and Word (two runs each) | 76–113 ms; 77 ms; 112–114 ms |
 | `folio-cli export` `long.pdf` (240 pages) to Markdown | 416 ms |
+| `[.measure-browse]` on `D:\_Library` (129 books, PDF and DjVu): index, catalog, a word search, copy groups | 41 ms, 29 ms, 0 ms, 1 ms; again 5 ms, 0 ms, 0 ms, 1 ms |
+| `[.measure-browse]` on a generated tree of 20,000 empty book files in 200 folders: index, catalog, a two-word search (2808 matches, 300 shown), copy groups (193) | 47–62 ms, 36–37 ms, 25 ms, 143–160 ms |
+| `[.measure-browse]`: six books of `D:\_Library` in Browse at page 10, 100%, every card drawn (two PDFs, four 300-page DjVu) | first at 320 ms, all six at 1.3 s |
+| The same six redrawn at 200% (a zoom change) | 396 ms |
+| `Folio.exe --smoke-test`: three fixture books in Browse, each card drawn (on screen) | 63–72 ms |
+| `Folio.exe --smoke-test` with `FOLIO_SMOKE_BROWSE_FOLDER`: build 300 cards, then lay them out | 208–232 ms, 22–23 ms |

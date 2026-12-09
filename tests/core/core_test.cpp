@@ -68,6 +68,8 @@ static_assert(offsetof(fc_recent_book, progress) == 80 && sizeof(fc_recent_book)
 static_assert(sizeof(fc_page_hit) == 32 && sizeof(fc_selection) == 32);
 static_assert(sizeof(fc_text_hit) == 24 && sizeof(fc_text_hits) == 16);
 static_assert(offsetof(fc_ocr_outcome, words) == 4 && sizeof(fc_ocr_outcome) == 16);
+static_assert(offsetof(fc_inspection, native_width) == 16 && offsetof(fc_inspection, center_y) == 32 && sizeof(fc_inspection) == 40);
+static_assert(sizeof(fc_sample) == 24 && offsetof(fc_catalog_match, title) == 8 && sizeof(fc_catalog_match) == 56);
 
 TEST_CASE("the core reports the project version")
 {
@@ -228,4 +230,47 @@ TEST_CASE("books export as Markdown, plain text and Word")
     const std::string content{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     CHECK(content.find("Chapter One") != std::string::npos);
     CHECK_FALSE(core->exportBook(book->id, folio::core::ExportFormat::Text, utf8(data.path / "missing" / "x.txt")));
+}
+
+TEST_CASE("Browse inspects, draws part of a page and samples text")
+{
+    const DataFolder data("folio-core-test-browse");
+    auto core = folio::core::Core::create(utf8(data.path), pdfium(), "");
+    REQUIRE(core);
+    const auto pdf = core->openBook(utf8(fixture("sample.pdf")), true);
+    REQUIRE(pdf);
+    const auto inspection = core->inspectBook(pdf->id, 0, true);
+    REQUIRE(inspection);
+    CHECK_FALSE(inspection->facts.empty());
+    REQUIRE(inspection->center);
+    CHECK(inspection->center->first > 0);
+    CHECK(inspection->center->first < 1);
+    const auto full = core->inspectBook(pdf->id, 0, false);
+    REQUIRE(full);
+    CHECK(full->facts.size() >= inspection->facts.size());
+
+    std::vector<std::uint8_t> pixels(100 * 4 * 50, 0);
+    REQUIRE(core->renderRegion(pdf->id, 0, 0.25f, 0.25f, 0.75f, 0.5f, 100, 50, pixels.data(), 400));
+    CHECK(pixels[3] == 255); // opaque
+    CHECK_FALSE(core->renderRegion(pdf->id, 0, 0.5f, 0.25f, 0.25f, 0.5f, 100, 50, pixels.data(), 400));
+    CHECK_FALSE(core->renderRegion(pdf->id, 99, 0, 0, 1, 1, 100, 50, pixels.data(), 400));
+
+    const auto epub = core->openBook(utf8(fixture("sample.epub")), true);
+    REQUIRE(epub);
+    const auto sample = core->sampleText(epub->id, 0);
+    REQUIRE(sample);
+    CHECK_FALSE(sample->text.empty());
+    CHECK_FALSE(core->sampleText(pdf->id, 0));
+    CHECK(core->inspectBook(epub->id, 0, true));
+}
+
+TEST_CASE("the D&D catalog is matched by file name")
+{
+    const auto match = folio::core::matchCatalog("D&D 5e - Monster Manual 2024.pdf");
+    REQUIRE(match);
+    CHECK(match->title == "Monster Manual");
+    CHECK(match->edition == "5e (2024)");
+    CHECK_FALSE(match->bookType.empty());
+    CHECK_FALSE(folio::core::matchCatalog("Monster Manual.pdf"));
+    CHECK_FALSE(folio::core::matchCatalog("notes.txt"));
 }

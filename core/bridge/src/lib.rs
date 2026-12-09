@@ -21,7 +21,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::ptr;
 
-use folio_core::book::{PagePoint, SearchOptions};
+use folio_core::book::{PagePoint, SearchOptions, TextRect};
+use folio_core::browse::Region;
 use folio_core::export::ExportFormat;
 use folio_core::{BookInfo, Core, Drm, Error, ErrorKind, Layout, OcrOutcome, Position, RecentBook};
 
@@ -573,6 +574,159 @@ pub unsafe extern "C" fn fc_export_book(core: *const FcCore, id: u64, format: u3
         };
         let path = unsafe { path.read()? };
         unsafe { core_ref(core)? }.export_book(id, format, Path::new(path))
+    })
+}
+
+// ---- Browse -------------------------------------------------------------------------------
+
+#[repr(C)]
+pub struct FcFact {
+    pub label: FcStr,
+    pub value: FcStr,
+}
+
+#[repr(C)]
+pub struct FcInspection {
+    pub facts: *const FcFact,
+    pub fact_count: usize,
+    /// Source pixels of the whole page for a scan, or 0 when unknown.
+    pub native_width: f32,
+    pub native_height: f32,
+    /// Non-zero when the page has a text area: its centre as a fraction of the page.
+    pub has_center: u8,
+    pub center_x: f32,
+    pub center_y: f32,
+}
+
+/// Facts about a book and one of its pages, for Browse. With `sample_only`
+/// non-zero, only what a preview needs, without work over the whole book.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fc_inspect_book(
+    core: *const FcCore,
+    id: u64,
+    page: u32,
+    sample_only: i32,
+    out: *mut *mut FcInspection,
+) -> FcStatus {
+    call(|| {
+        require_out(out)?;
+        let core = unsafe { core_ref(core)? };
+        let inspection =
+            if sample_only != 0 { core.inspect_book_sample(id, page)? } else { core.inspect_book(id, page)? };
+        let mut arena = Arena::default();
+        let facts: Vec<FcFact> = inspection
+            .facts
+            .into_iter()
+            .map(|fact| FcFact { label: arena.str(fact.label), value: arena.str(fact.value) })
+            .collect();
+        let (facts, fact_count) = arena.array(facts);
+        let (native_width, native_height) = inspection.native_size.unwrap_or_default();
+        let (center_x, center_y) = inspection.center.unwrap_or((0.5, 0.5));
+        let view = FcInspection {
+            facts,
+            fact_count,
+            native_width,
+            native_height,
+            has_center: inspection.center.is_some() as u8,
+            center_x,
+            center_y,
+        };
+        publish(view, arena, out);
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fc_inspection_free(inspection: *mut FcInspection) {
+    unsafe { release(inspection) }
+}
+
+/// Paged books: draws the part of a page between `left`, `top`, `right` and
+/// `bottom` (fractions of the page) at `width` by `height` pixels into
+/// `pixels`, as `fc_render_page` does.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fc_render_region(
+    core: *const FcCore,
+    id: u64,
+    page: u32,
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    width: u32,
+    height: u32,
+    pixels: *mut u8,
+    stride: usize,
+) -> FcStatus {
+    call(|| {
+        let core = unsafe { core_ref(core)? };
+        let row = width as usize * 4;
+        if width == 0 || height == 0 || pixels.is_null() || stride < row {
+            return Err(invalid("Give a size, a pixel buffer and a stride of at least four bytes a pixel."));
+        }
+        let region = Region { bounds: TextRect { left, top, right, bottom }, width, height };
+        let bitmap = core.render_region(id, page, region)?;
+        let target = unsafe { std::slice::from_raw_parts_mut(pixels, stride * height as usize) };
+        let source_stride = bitmap.stride as usize;
+        for y in 0..height as usize {
+            target[y * stride..y * stride + row].copy_from_slice(&bitmap.pixels[y * source_stride..][..row]);
+        }
+        Ok(())
+    })
+}
+
+#[repr(C)]
+pub struct FcSample {
+    /// The reading-order document the text comes from.
+    pub index: u32,
+    pub text: FcStr,
+}
+
+/// Reflowable books: a sample of the text from document `from` on, for Browse.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fc_sample_text(core: *const FcCore, id: u64, from: u32, out: *mut *mut FcSample) -> FcStatus {
+    call(|| {
+        require_out(out)?;
+        let (index, text) = unsafe { core_ref(core)? }.sample_text(id, from)?;
+        let mut arena = Arena::default();
+        let text = arena.str(text);
+        publish(FcSample { index, text }, arena, out);
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fc_sample_free(sample: *mut FcSample) {
+    unsafe { release(sample) }
+}
+
+#[repr(C)]
+pub struct FcCatalogMatch {
+    /// Non-zero when the file name names a book of the D&D catalog.
+    pub found: u8,
+    /// Static strings, valid for the life of the program.
+    pub title: FcStr,
+    pub edition: FcStr,
+    pub book_type: FcStr,
+}
+
+/// The book of the bundled D&D catalog a file's name and folders identify,
+/// if any. Needs no core; the catalog is loaded on first use.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fc_match_catalog(path: FcStr, out: *mut FcCatalogMatch) -> FcStatus {
+    call(|| {
+        let out = unsafe { out.as_mut() }.ok_or_else(|| invalid("An output is required."))?;
+        let path = unsafe { path.read()? };
+        *out = match folio_core::dnd::match_path(path) {
+            Some(book) => FcCatalogMatch {
+                found: 1,
+                title: FcStr::of(&book.title),
+                edition: FcStr::of(&book.edition),
+                book_type: FcStr::of(&book.book_type),
+            },
+            None => FcCatalogMatch { found: 0, title: FcStr::EMPTY, edition: FcStr::EMPTY, book_type: FcStr::EMPTY },
+        };
+        Ok(())
     })
 }
 

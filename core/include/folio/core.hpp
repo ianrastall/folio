@@ -196,6 +196,44 @@ struct OcrOutcome {
     std::uint32_t reread = 0;
 };
 
+struct Fact {
+    std::string label;
+    std::string value;
+};
+
+// Facts about a book and one of its pages, for Browse.
+struct Inspection {
+    std::vector<Fact> facts;
+    // Source pixels of the whole page for a scan, or 0.
+    float nativeWidth = 0;
+    float nativeHeight = 0;
+    // The centre of the page's text, as fractions of the page, if it has any.
+    std::optional<std::pair<float, float>> center;
+};
+
+struct Sample {
+    std::uint32_t index = 0;
+    std::string text;
+};
+
+struct CatalogMatch {
+    std::string_view title;
+    std::string_view edition;
+    std::string_view bookType;
+};
+
+// The book of the bundled D&D catalog that a file's name and folders identify.
+inline std::optional<CatalogMatch> matchCatalog(std::string_view path)
+{
+    fc_catalog_match raw{};
+    if (fc_match_catalog(fc_str{path.data(), path.size()}, &raw) != FC_OK || !raw.found) {
+        return std::nullopt;
+    }
+    return CatalogMatch{
+        std::string_view(raw.title.data, raw.title.size), std::string_view(raw.edition.data, raw.edition.size),
+        std::string_view(raw.book_type.data, raw.book_type.size)};
+}
+
 enum class ExportFormat : std::uint32_t { Markdown = FC_EXPORT_MARKDOWN, Text = FC_EXPORT_TEXT, Word = FC_EXPORT_WORD };
 
 struct Selection {
@@ -347,6 +385,43 @@ public:
     Result<void> exportBook(std::uint64_t id, ExportFormat format, std::string_view path) const
     {
         return detail::check(fc_export_book(handle(), id, static_cast<std::uint32_t>(format), detail::in(path)));
+    }
+
+    Result<Inspection> inspectBook(std::uint64_t id, std::uint32_t page, bool sampleOnly) const
+    {
+        fc_inspection* raw = nullptr;
+        if (auto status = fc_inspect_book(handle(), id, page, sampleOnly ? 1 : 0, &raw); status != FC_OK) {
+            return std::unexpected(detail::lastError(status));
+        }
+        const detail::Owned<fc_inspection, fc_inspection_free> inspection(raw);
+        Inspection result;
+        for (const auto& fact : detail::items(inspection->facts, inspection->fact_count)) {
+            result.facts.push_back({detail::out(fact.label), detail::out(fact.value)});
+        }
+        result.nativeWidth = inspection->native_width;
+        result.nativeHeight = inspection->native_height;
+        if (inspection->has_center) {
+            result.center = std::pair{inspection->center_x, inspection->center_y};
+        }
+        return result;
+    }
+
+    // Draws the part of a page between the fractions left, top, right and bottom, as renderPage does.
+    Result<void> renderRegion(std::uint64_t id, std::uint32_t page, float left, float top, float right, float bottom,
+        std::uint32_t width, std::uint32_t height, std::uint8_t* pixels, std::size_t stride) const
+    {
+        return detail::check(
+            fc_render_region(handle(), id, page, left, top, right, bottom, width, height, pixels, stride));
+    }
+
+    Result<Sample> sampleText(std::uint64_t id, std::uint32_t from) const
+    {
+        fc_sample* raw = nullptr;
+        if (auto status = fc_sample_text(handle(), id, from, &raw); status != FC_OK) {
+            return std::unexpected(detail::lastError(status));
+        }
+        const detail::Owned<fc_sample, fc_sample_free> sample(raw);
+        return Sample{sample->index, detail::out(sample->text)};
     }
 
     Result<RecentList> recent(std::uint32_t limit) const

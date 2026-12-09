@@ -1,3 +1,4 @@
+#include "browse_window.hpp"
 #include "main_window.hpp"
 #include "single_instance.hpp"
 
@@ -127,8 +128,46 @@ int main(int argc, char* argv[])
                     if (const QString grab = qEnvironmentVariable("FOLIO_SMOKE_GRAB_EPUB"); !grab.isEmpty()) {
                         window.grab().save(grab);
                     }
-                    delete clock;
-                    app.exit(shown ? 0 : 1);
+                    if (!shown) {
+                        delete clock;
+                        app.exit(1);
+                        return;
+                    }
+                    // Browse: three books side by side, each with its sample drawn.
+                    const QDir books(fixtures);
+                    folio::ui::BrowseWindow* browse = window.browseBooks({books.filePath(QStringLiteral("long.pdf")),
+                        books.filePath(QStringLiteral("sample.pdf")), books.filePath(QStringLiteral("sample.epub"))},
+                        QStringLiteral("smoke test"));
+                    clock->restart();
+                    auto* compare = new QTimer(&window);
+                    QObject::connect(compare, &QTimer::timeout, &window, [&, compare, clock, browse] {
+                        const bool drawn = browse && browse->drawnCards() >= 3;
+                        if (!drawn && clock->elapsed() < 20'000) {
+                            return;
+                        }
+                        compare->stop();
+                        std::printf("Browse drew three books in %lld ms\n", static_cast<long long>(clock->elapsed()));
+                        std::fflush(stdout);
+                        if (const QString grab = qEnvironmentVariable("FOLIO_SMOKE_GRAB_BROWSE"); !grab.isEmpty() && browse) {
+                            browse->grab().save(grab);
+                        }
+                        // FOLIO_SMOKE_BROWSE_FOLDER: time building the most cards Browse shows.
+                        if (const QString many = qEnvironmentVariable("FOLIO_SMOKE_BROWSE_FOLDER"); drawn && !many.isEmpty()) {
+                            auto index = folio::FolderIndex::scan(many, true, folio::BrowseViewModel::readableExtensions());
+                            const QStringList paths = index ? index->find({}, folio::BrowseViewModel::maxBooks).paths : QStringList();
+                            clock->restart();
+                            window.browseBooks(paths, QStringLiteral("smoke test"));
+                            const qint64 built = clock->elapsed();
+                            QCoreApplication::processEvents();
+                            std::printf("Browse built %lld cards in %lld ms, laid out in %lld ms\n",
+                                static_cast<long long>(paths.size()), static_cast<long long>(built),
+                                static_cast<long long>(clock->elapsed() - built));
+                            std::fflush(stdout);
+                        }
+                        delete clock;
+                        app.exit(drawn ? 0 : 1);
+                    });
+                    compare->start(20);
                 });
                 wait->start(20);
             });

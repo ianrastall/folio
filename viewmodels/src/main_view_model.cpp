@@ -466,3 +466,54 @@ void folio::MainViewModel::exportBook(BookViewModel& book, QString path)
         });
     });
 }
+
+void folio::MainViewModel::bookFileChanged(const QString& source, const QString& destination)
+{
+    if (const int index = indexOf(source); index >= 0) {
+        const QString current = index != current_ && currentBook() ? currentBook()->path() : QString();
+        close(index);
+        if (!destination.isEmpty()) {
+            open({destination});
+            if (!current.isEmpty()) {
+                select(indexOf(current));
+            }
+        }
+    }
+    refreshRecent();
+}
+
+void folio::MainViewModel::findBooksLike(const BookViewModel& book, bool sameName)
+{
+    const QFileInfo file(book.path());
+    QStringList extensions;
+    if (!sameName) {
+        const QString format = book.formatName();
+        for (const auto& known : formats()) {
+            if (qt(known.name) == format) {
+                for (const auto& extension : known.extensions) {
+                    extensions << QLatin1Char('.') + qt(extension).toLower();
+                }
+            }
+        }
+        if (extensions.isEmpty()) {
+            extensions << QLatin1Char('.') + file.suffix().toLower();
+        }
+    }
+    const QString description = sameName
+        ? QStringLiteral("books named %1").arg(file.completeBaseName())
+        : QStringLiteral("%1 books in %2").arg(book.formatName(), file.absoluteDir().dirName());
+    worker_->submit([this, folder = file.absolutePath(), stem = file.completeBaseName(), extensions, sameName,
+                        description](std::stop_token) {
+        QStringList paths;
+        for (const QFileInfo& entry : QDir(folder).entryInfoList(QDir::Files | QDir::Hidden | QDir::System)) {
+            const QString extension = QLatin1Char('.') + entry.suffix().toLower();
+            const bool wanted = sameName
+                ? isReadable(entry.fileName()) && entry.completeBaseName().compare(stem, Qt::CaseInsensitive) == 0
+                : extensions.contains(extension);
+            if (wanted) {
+                paths << QDir::toNativeSeparators(entry.absoluteFilePath());
+            }
+        }
+        post(this, [this, paths, description] { emit browseBooks(paths, description); });
+    });
+}

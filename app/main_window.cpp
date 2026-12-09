@@ -1,5 +1,6 @@
 #include "main_window.hpp"
 #include "book_pane.hpp"
+#include "browse_window.hpp"
 #include "message_strip.hpp"
 #include "page_view.hpp"
 #include "reflowable_view.hpp"
@@ -7,6 +8,7 @@
 #include "panes.hpp"
 
 #include <folio/chapter_layout.hpp>
+#include <folio/jupiter_import.hpp>
 #include <folio/main_view_model.hpp>
 #include <folio/ocr_reader.hpp>
 #include <folio/page_layout.hpp>
@@ -25,6 +27,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QCloseEvent>
 #include <QDir>
 #include <QFileDialog>
@@ -132,6 +135,14 @@ folio::ui::MainWindow::MainWindow(MainViewModel& viewModel, QWidget* parent)
         notice_->hide();
         if (const auto action = std::exchange(noticeAction_, {})) {
             action();
+        }
+    });
+    connect(&viewModel_, &MainViewModel::browseBooks, this, [this](const QStringList& paths, const QString& description) {
+        if (paths.isEmpty()) {
+            showNotice(QStringLiteral("Nothing to browse"), QStringLiteral("No other books were found."));
+        } else if (BrowseWindow* window = browse()) {
+            window->showBooks(paths, description);
+            window->present();
         }
     });
     connect(&viewModel_, &MainViewModel::exportStarted, this, [this](const QString& path) {
@@ -304,6 +315,25 @@ void folio::ui::MainWindow::buildMenus()
     connect(open, &QAction::triggered, this, &MainWindow::openFiles);
     recentMenu_ = file->addMenu(QStringLiteral("Open recent"));
     connect(recentMenu_, &QMenu::aboutToShow, this, &MainWindow::fillRecentMenu);
+    QMenu* browseMenu = file->addMenu(QStringLiteral("Browse"));
+    connect(browseMenu->addAction(QStringLiteral("Choose books\u2026")), &QAction::triggered, this,
+        &MainWindow::browseChosen);
+    browseType_ = browseMenu->addAction(QStringLiteral("Books of this type in this folder"));
+    connect(browseType_, &QAction::triggered, this, [this] {
+        if (BookViewModel* current = book(); current && current->state() == BookViewModel::State::Open) {
+            viewModel_.findBooksLike(*current, false);
+        }
+    });
+    browseName_ = browseMenu->addAction(QStringLiteral("Books with this name in this folder"));
+    connect(browseName_, &QAction::triggered, this, [this] {
+        if (BookViewModel* current = book(); current && current->state() == BookViewModel::State::Open) {
+            viewModel_.findBooksLike(*current, true);
+        }
+    });
+    connect(browseMenu->addAction(QStringLiteral("Find books in a folder\u2026")), &QAction::triggered, this,
+        &MainWindow::browseFolder);
+    connect(browseMenu->addAction(QStringLiteral("Watched folders")), &QAction::triggered, this,
+        &MainWindow::browseWatchedFolders);
     export_ = file->addAction(QStringLiteral("Export\u2026"));
     export_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
     connect(export_, &QAction::triggered, this, &MainWindow::exportBook);
@@ -527,6 +557,154 @@ void folio::ui::MainWindow::goToPage()
     }
 }
 
+folio::ui::BrowseWindow* folio::ui::MainWindow::browse()
+{
+    if (!viewModel_.core()) {
+        return nullptr;
+    }
+    if (!browse_) {
+        browse_ = new BrowseWindow(viewModel_);
+        connect(browse_, &BrowseWindow::openRequested, this, [this](const QString& path) {
+            viewModel_.open({path});
+            present();
+        });
+    }
+    return browse_;
+}
+
+QString folio::ui::MainWindow::suggestedFolder() const
+{
+    if (const BookViewModel* current = book()) {
+        return QFileInfo(current->path()).absolutePath();
+    }
+    for (const QString& folder : QSettings().value(keys::watchFolders).toStringList()) {
+        if (QFileInfo(folder).isDir()) {
+            return folder;
+        }
+    }
+    return {};
+}
+
+folio::ui::BrowseWindow* folio::ui::MainWindow::browseBooks(const QStringList& paths, const QString& description)
+{
+    BrowseWindow* window = browse();
+    if (window) {
+        window->showBooks(paths, description);
+        window->present();
+    }
+    return window;
+}
+
+void folio::ui::MainWindow::browseChosen()
+{
+    const QStringList paths =
+        QFileDialog::getOpenFileNames(this, QStringLiteral("Choose books"), suggestedFolder(), MainViewModel::openFilter());
+    if (!paths.isEmpty()) {
+        if (BrowseWindow* window = browse()) {
+            window->showBooks(paths, paths.size() == 1 ? QStringLiteral("1 chosen book") : QStringLiteral("chosen books"));
+            window->present();
+        }
+    }
+}
+
+void folio::ui::MainWindow::browseFolder()
+{
+    QString start;
+    for (const QString& folder : QSettings().value(keys::watchFolders).toStringList()) {
+        if (QFileInfo(folder).isDir()) {
+            start = folder;
+            break;
+        }
+    }
+    if (start.isEmpty()) {
+        start = suggestedFolder();
+    }
+    const QString folder = QFileDialog::getExistingDirectory(this, QStringLiteral("Find books in a folder"), start);
+    if (!folder.isEmpty()) {
+        if (BrowseWindow* window = browse()) {
+            window->showFolder(folder);
+            window->present();
+        }
+    }
+}
+
+void folio::ui::MainWindow::browseWatchedFolders()
+{
+    const QStringList folders = QSettings().value(keys::watchFolders).toStringList();
+    if (folders.isEmpty()) {
+        showSettings();
+    } else if (BrowseWindow* window = browse()) {
+        window->showWatchedFolders(folders);
+        window->present();
+    }
+}
+
+QWidget* folio::ui::MainWindow::buildWatchedFolders(QWidget* parent)
+{
+    auto* box = new QWidget(parent);
+    auto* column = new QVBoxLayout(box);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(8);
+    auto* about = new QLabel(QStringLiteral("File > Browse > Watched folders shows the books in these folders and their "
+                                            "subfolders, and updates while it is open."),
+        box);
+    about->setWordWrap(true);
+    column->addWidget(about);
+    auto* list = new QComboBox(box);
+    list->setAccessibleName(QStringLiteral("Watched folders"));
+    list->setPlaceholderText(QStringLiteral("No watched folders"));
+    column->addWidget(list);
+    auto* buttons = new QHBoxLayout;
+    buttons->setSpacing(8);
+    auto* add = new QPushButton(QStringLiteral("Add folder\u2026"), box);
+    auto* remove = new QPushButton(QStringLiteral("Remove folder"), box);
+    remove->setToolTip(QStringLiteral("Stops watching the folder. Its files stay."));
+    buttons->addWidget(add);
+    buttons->addWidget(remove);
+    buttons->addStretch(1);
+    column->addLayout(buttons);
+
+    const auto show = [list, remove](const QString& selected) {
+        const QStringList folders = QSettings().value(keys::watchFolders).toStringList();
+        list->clear();
+        for (const QString& folder : folders) {
+            list->addItem(QDir::toNativeSeparators(folder), folder);
+        }
+        list->setCurrentIndex(folders.isEmpty() ? -1 : std::max(0, list->findData(selected)));
+        remove->setEnabled(!folders.isEmpty());
+    };
+    const auto save = [this](const QStringList& folders) {
+        QSettings().setValue(keys::watchFolders, folders);
+        if (browse_) {
+            browse_->viewModel().updateWatchedFolders(folders);
+        }
+    };
+    show({});
+    connect(add, &QPushButton::clicked, box, [this, box, list, show, save] {
+        const QString folder = QFileDialog::getExistingDirectory(
+            box, QStringLiteral("Add a watched folder"), list->currentData().toString());
+        if (folder.isEmpty()) {
+            return;
+        }
+        QStringList folders = QSettings().value(keys::watchFolders).toStringList();
+        const bool known = std::ranges::any_of(
+            folders, [&](const QString& existing) { return QDir(existing) == QDir(folder); });
+        if (!known) {
+            folders << QDir::toNativeSeparators(folder);
+            save(folders);
+        }
+        show(QDir::toNativeSeparators(folder));
+    });
+    connect(remove, &QPushButton::clicked, box, [list, show, save] {
+        QStringList folders = QSettings().value(keys::watchFolders).toStringList();
+        if (folders.removeAll(list->currentData().toString()) > 0) {
+            save(folders);
+        }
+        show({});
+    });
+    return box;
+}
+
 void folio::ui::MainWindow::exportBook()
 {
     BookViewModel* current = book();
@@ -702,6 +880,8 @@ void folio::ui::MainWindow::updateActions()
     }
     goToPage_->setEnabled(paged);
     export_->setEnabled(open && !viewModel_.isExporting(*current));
+    browseType_->setEnabled(open);
+    browseName_->setEnabled(open);
     const OcrReader* ocr = open ? current->ocr() : nullptr;
     readAll_->setEnabled(ocr && !ocr->stopped());
     readAll_->setChecked(ocr && ocr->readingAll());
@@ -779,6 +959,8 @@ void folio::ui::MainWindow::showSettings()
         connect(scanned, &QCheckBox::toggled, viewModel_.readingSettings(), &ReadingSettings::setReadScannedText);
         reading->addWidget(scanned);
         reading->addWidget(buildReflowableSettings(settings_));
+        QVBoxLayout* watched = settings_->addSection(QStringLiteral("Watched folders"));
+        watched->addWidget(buildWatchedFolders(settings_));
     }
     settings_->present();
 }
@@ -862,6 +1044,9 @@ void folio::ui::MainWindow::closeEvent(QCloseEvent* event)
     QSettings settings;
     settings.setValue(QStringLiteral("window/geometry"), saveGeometry());
     settings.setValue(QStringLiteral("window/docks"), docks_->saveState());
+    if (browse_) {
+        browse_->close();
+    }
     viewModel_.shutdown();
     if (settings_) {
         settings_->close();
