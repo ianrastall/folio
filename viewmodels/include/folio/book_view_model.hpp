@@ -16,6 +16,8 @@
 namespace folio {
 
 class LatestJob;
+class ReadingSettings;
+class ReflowableReader;
 class TaskQueue;
 
 // One open book: a tab. Opens the book on a worker, then serves the page view (drawing pages,
@@ -39,7 +41,8 @@ public:
         core::Drm drm = core::Drm::None;
     };
 
-    BookViewModel(std::shared_ptr<const core::Core> core, QString path, QObject* parent = nullptr);
+    BookViewModel(std::shared_ptr<const core::Core> core, QString path, ReadingSettings* reading = nullptr,
+        QObject* parent = nullptr);
     ~BookViewModel() override;
 
     void open();
@@ -57,6 +60,13 @@ public:
     [[nodiscard]] int pageCount() const noexcept { return static_cast<int>(pageSizes_.size()); }
     [[nodiscard]] const std::vector<QSizeF>& pageSizes() const noexcept { return pageSizes_; }
     [[nodiscard]] TocModel* contents() noexcept { return &contents_; }
+    // Reflowable books, once open: the reader that lays them out.
+    [[nodiscard]] ReflowableReader* reflowable() const noexcept { return reflowable_; }
+    [[nodiscard]] ReadingSettings* readingSettings() const noexcept { return reading_; }
+    // The theme's colors for reflowable text.
+    void setReadingColors(const QColor& text, const QColor& link);
+    // The name of a section of a reflowable book, from its table of contents.
+    [[nodiscard]] QString sectionLabel(int index) const;
     [[nodiscard]] SearchResultsModel* searchResults() noexcept { return &searchResults_; }
 
     // The place to restore when the view first lays out, if any.
@@ -76,7 +86,9 @@ public:
     void setPlace(int topPage, double fraction, int currentPage, int lastVisiblePage, double effectiveScale);
     [[nodiscard]] int topPage() const noexcept { return topPage_; }
     [[nodiscard]] double fraction() const noexcept { return fraction_; }
+    // The page (or reflowable section) being read.
     [[nodiscard]] int currentPage() const noexcept { return currentPage_; }
+    [[nodiscard]] double progress() const noexcept { return progress_; }
     [[nodiscard]] int lastVisiblePage() const noexcept { return lastVisiblePage_; }
     [[nodiscard]] double effectiveScale() const noexcept { return effectiveScale_; }
     // "Page 3 of 240" or "Pages 4–5 of 240".
@@ -116,6 +128,9 @@ signals:
 
 private:
     void opened(core::BookInfo info);
+    void applyReadingStyle();
+    void reflowableShown();
+    [[nodiscard]] core::Position position() const;
     void pump();
     void savePosition();
     [[nodiscard]] TaskQueue& misc();
@@ -136,6 +151,7 @@ private:
     int currentPage_ = 0;
     int lastVisiblePage_ = 0;
     double fraction_ = 0;
+    double progress_ = 0;
     double effectiveScale_ = 1;
     bool placeKnown_ = false;
     QTimer saveTimer_;
@@ -153,6 +169,12 @@ private:
 
     int selectionPage_ = -1;
     core::Selection selection_;
+
+    ReadingSettings* reading_ = nullptr;
+    ReflowableReader* reflowable_ = nullptr;
+    std::vector<QString> sectionLabels_;
+    QColor readingText_;
+    QColor readingLink_;
 
     std::unique_ptr<TaskQueue> misc_;
     std::unique_ptr<TaskQueue> render_;

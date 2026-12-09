@@ -1,5 +1,7 @@
 #include <folio/book_view_model.hpp>
 #include <folio/page_layout.hpp>
+#include <folio/reading_settings.hpp>
+#include <folio/reflowable_reader.hpp>
 #include <folio/workers.hpp>
 
 #include <QFileInfo>
@@ -31,10 +33,12 @@ QString titleFor(folio::core::ErrorKind kind)
 
 }
 
-folio::BookViewModel::BookViewModel(std::shared_ptr<const core::Core> core, QString path, QObject* parent)
+folio::BookViewModel::BookViewModel(
+    std::shared_ptr<const core::Core> core, QString path, ReadingSettings* reading, QObject* parent)
     : QObject(parent)
     , core_(std::move(core))
     , path_(std::move(path))
+    , reading_(reading)
 {
     saveTimer_.setSingleShot(true);
     saveTimer_.setInterval(1500);
@@ -100,9 +104,86 @@ void folio::BookViewModel::opened(core::BookInfo info)
         fraction_ = info.position->fraction;
     }
     path_ = qt(info.path);
+    if (info.layout == core::Layout::Reflowable) {
+        zoom_ = 0;
+        // Each section is named after the last entry of the contents at or before it.
+        sectionLabels_.assign(info.spine.size(), QString());
+        for (const auto& entry : info.toc) {
+            if (entry.targetIndex && *entry.targetIndex < sectionLabels_.size()
+                && sectionLabels_[*entry.targetIndex].isEmpty()) {
+                sectionLabels_[*entry.targetIndex] = qt(entry.title).simplified();
+            }
+        }
+        QString last;
+        for (std::size_t i = 0; i < sectionLabels_.size(); ++i) {
+            if (sectionLabels_[i].isEmpty()) {
+                sectionLabels_[i] = last.isEmpty() ? QStringLiteral("Section %1").arg(i + 1) : last;
+            } else {
+                last = sectionLabels_[i];
+            }
+        }
+        reflowable_ = new ReflowableReader(core_, info.id, info.spine, this);
+        if (info.position) {
+            reflowable_->setStart(static_cast<int>(info.position->index), info.position->fraction);
+            progress_ = info.position->progress;
+        }
+        connect(reflowable_, &ReflowableReader::shown, this, &BookViewModel::reflowableShown);
+        if (reading_) {
+            connect(reading_, &ReadingSettings::changed, this, &BookViewModel::applyReadingStyle);
+        }
+        applyReadingStyle();
+    }
     info_ = std::move(info);
     state_ = State::Open;
     emit stateChanged();
+}
+
+void folio::BookViewModel::applyReadingStyle()
+{
+    if (!reflowable_) {
+        return;
+    }
+    ReadingStyle style;
+    if (reading_) {
+        style.textSize = reading_->textSize();
+        style.font = reading_->font();
+        style.twoPages = reading_->twoPages();
+    }
+    style.text = readingText_;
+    style.link = readingLink_;
+    reflowable_->setReadingStyle(style);
+}
+
+void folio::BookViewModel::setReadingColors(const QColor& text, const QColor& link)
+{
+    readingText_ = text;
+    readingLink_ = link;
+    applyReadingStyle();
+}
+
+QString folio::BookViewModel::sectionLabel(int index) const
+{
+    return index >= 0 && index < static_cast<int>(sectionLabels_.size()) ? sectionLabels_[static_cast<std::size_t>(index)]
+                                                                         : QString();
+}
+
+void folio::BookViewModel::reflowableShown()
+{
+    const bool changed = reflowable_->index() != currentPage_ || !placeKnown_;
+    topPage_ = reflowable_->index();
+    currentPage_ = topPage_;
+    lastVisiblePage_ = topPage_;
+    fraction_ = reflowable_->fraction();
+    progress_ = reflowable_->progress();
+    placeKnown_ = true;
+    saveTimer_.start();
+    (void)changed;
+    emit placeChanged();
+}
+
+folio::core::Position folio::BookViewModel::position() const
+{
+    return {static_cast<std::uint32_t>(topPage_), fraction_, progress_, zoom_};
 }
 
 void folio::BookViewModel::close()
@@ -125,9 +206,8 @@ void folio::BookViewModel::close()
     wanted_.clear();
     if (wasOpen && info_) {
         std::optional<core::Position> position;
-        if (placeKnown_ && pageCount() > 0) {
-            position = core::Position{static_cast<std::uint32_t>(topPage_), fraction_,
-                (lastVisiblePage_ + 1.0) / pageCount(), zoom_};
+        if (placeKnown_) {
+            position = this->position();
         }
         misc().submit([core = core_, id = info_->id, position](std::stop_token) {
             if (position) {
@@ -201,6 +281,7 @@ void folio::BookViewModel::setPlace(int topPage, double fraction, int currentPag
     lastVisiblePage_ = lastVisiblePage;
     fraction_ = fraction;
     effectiveScale_ = effectiveScale;
+    progress_ = pageCount() > 0 ? (lastVisiblePage + 1.0) / pageCount() : 0;
     placeKnown_ = true;
     saveTimer_.start();
     if (changed) {
@@ -210,16 +291,19 @@ void folio::BookViewModel::setPlace(int topPage, double fraction, int currentPag
 
 void folio::BookViewModel::savePosition()
 {
-    if (state_ != State::Open || !placeKnown_ || pageCount() == 0) {
+    if (state_ != State::Open || !placeKnown_) {
         return;
     }
-    const core::Position position{static_cast<std::uint32_t>(topPage_), fraction_,
-        (lastVisiblePage_ + 1.0) / pageCount(), zoom_};
-    misc().submit([core = core_, id = info_->id, position](std::stop_token) { (void)core->savePosition(id, position); });
+    misc().submit([core = core_, id = info_->id, position = position()](std::stop_token) {
+        (void)core->savePosition(id, position);
+    });
 }
 
 QString folio::BookViewModel::location() const
 {
+    if (reflowable_) {
+        return reflowable_->location();
+    }
     if (pageCount() == 0) {
         return {};
     }
@@ -291,7 +375,10 @@ void folio::BookViewModel::startSearch(const QString& query, bool matchCase, boo
     currentHit_ = -1;
     searchQuery_ = query.trimmed();
     searchedPages_ = 0;
-    if (searchQuery_.isEmpty() || state_ != State::Open || !isPaged()) {
+    if (reflowable_) {
+        reflowable_->setSearch(searchQuery_, matchCase, wholeWord);
+    }
+    if (searchQuery_.isEmpty() || state_ != State::Open) {
         emit searchChanged();
         emit currentHitChanged();
         return;
@@ -303,41 +390,68 @@ void folio::BookViewModel::startSearch(const QString& query, bool matchCase, boo
     const std::uint64_t generation = ++searchGeneration_;
     emit searchChanged();
     emit currentHitChanged();
-    search_->submit([this, core = core_, id = info_->id, count = pageCount(), query = utf8(searchQuery_),
-                        options = core::SearchOptions{matchCase, wholeWord}, generation](std::stop_token stop) {
+    const bool paged = isPaged();
+    const int count = paged ? pageCount() : static_cast<int>(info_->spine.size());
+    // The first match at or after the reader's place is shown first, as in Jupiter Folio.
+    const int from = currentPage_;
+    search_->submit([this, core = core_, id = info_->id, count, paged, from, labels = sectionLabels_,
+                        query = utf8(searchQuery_), options = core::SearchOptions{matchCase, wholeWord},
+                        generation](std::stop_token stop) {
         using Clock = std::chrono::steady_clock;
+        constexpr std::size_t limit = 5000;
         std::vector<SearchResultsModel::Hit> batch;
+        std::size_t total = 0;
         auto sent = Clock::now();
         const auto send = [&](int searched, bool done) {
-            post(this, [this, hits = std::exchange(batch, {}), searched, done, generation]() mutable {
+            post(this, [this, hits = std::exchange(batch, {}), searched, done, from, generation]() mutable {
                 if (generation != searchGeneration_) {
                     return;
                 }
                 searchedPages_ = searched;
-                const bool first = searchResults_.hits().empty() && !hits.empty();
+                const int before = static_cast<int>(searchResults_.hits().size());
                 searchResults_.append(std::move(hits));
                 if (done) {
                     searching_ = false;
                 }
-                if (first) {
-                    currentHit_ = 0;
-                    emit currentHitChanged();
+                if (currentHit_ < 0) {
+                    const auto& all = searchResults_.hits();
+                    for (int i = before; i < static_cast<int>(all.size()); ++i) {
+                        if (all[static_cast<std::size_t>(i)].page >= from) {
+                            currentHit_ = i;
+                            break;
+                        }
+                    }
+                    if (currentHit_ < 0 && done && !all.empty()) {
+                        currentHit_ = 0;
+                    }
+                    if (currentHit_ >= 0) {
+                        emit currentHitChanged();
+                    }
                 }
                 emit searchChanged();
             });
             sent = Clock::now();
         };
-        for (int page = 0; page < count; ++page) {
+        for (int unit = 0; unit < count && total < limit; ++unit) {
             if (stop.stop_requested()) {
                 return;
             }
-            if (auto found = core->searchPage(id, static_cast<std::uint32_t>(page), query, options)) {
+            if (paged) {
+                if (auto found = core->searchPage(id, static_cast<std::uint32_t>(unit), query, options)) {
+                    for (auto& hit : *found) {
+                        batch.push_back({unit, std::move(hit.rects), qt(hit.context), -1, {}});
+                        ++total;
+                    }
+                }
+            } else if (auto found = core->searchText(id, static_cast<std::uint32_t>(unit), query, options)) {
                 for (auto& hit : *found) {
-                    batch.push_back({page, std::move(hit.rects), qt(hit.context)});
+                    batch.push_back({unit, {}, qt(hit.context), static_cast<int>(hit.ordinal),
+                        labels[static_cast<std::size_t>(unit)]});
+                    ++total;
                 }
             }
             if (Clock::now() - sent > std::chrono::milliseconds(150)) {
-                send(page + 1, false);
+                send(unit + 1, false);
             }
         }
         if (!stop.stop_requested()) {
@@ -362,7 +476,14 @@ QString folio::BookViewModel::searchStatus() const
 {
     const int found = static_cast<int>(searchResults_.hits().size());
     if (searching_) {
-        return QStringLiteral("Searching page %1 of %2 · %3 found").arg(searchedPages_ + 1).arg(pageCount()).arg(found);
+        return isPaged() ? QStringLiteral("Searching page %1 of %2 \u00b7 %3 found")
+                               .arg(searchedPages_ + 1)
+                               .arg(pageCount())
+                               .arg(found)
+                         : QStringLiteral("Searching section %1 of %2 \u00b7 %3 found")
+                               .arg(searchedPages_ + 1)
+                               .arg(info_ ? static_cast<int>(info_->spine.size()) : 0)
+                               .arg(found);
     }
     if (searchQuery_.isEmpty()) {
         return {};
@@ -372,6 +493,9 @@ QString folio::BookViewModel::searchStatus() const
     }
     if (found == 0) {
         return QStringLiteral("No matches");
+    }
+    if (found >= 5000) {
+        return QStringLiteral("Showing the first 5,000 matches");
     }
     return found == 1 ? QStringLiteral("1 match") : QStringLiteral("%1 matches").arg(found);
 }

@@ -207,7 +207,7 @@ void folio::MainViewModel::open(const QStringList& paths)
             last = existing;
             continue;
         }
-        auto* tab = new BookViewModel(host_.core(), QDir::toNativeSeparators(absolute), this);
+        auto* tab = new BookViewModel(host_.core(), QDir::toNativeSeparators(absolute), &reading_, this);
         connect(tab, &BookViewModel::stateChanged, this, [this, tab] {
             const int index = static_cast<int>(std::ranges::find(tabs_, tab) - tabs_.begin());
             if (index >= count()) {

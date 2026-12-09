@@ -146,12 +146,13 @@ QVariant folio::SearchResultsModel::data(const QModelIndex& index, int role) con
     const Hit& hit = hits_[static_cast<std::size_t>(index.row())];
     switch (role) {
     case LocationRole:
-        return QStringLiteral("Page %1").arg(hit.page + 1);
+        return hit.location.isEmpty() ? QStringLiteral("Page %1").arg(hit.page + 1) : hit.location;
     case ContextRole:
         return hit.context;
     case Qt::DisplayRole:
     case Qt::AccessibleTextRole:
-        return QStringLiteral("Page %1: %2").arg(hit.page + 1).arg(hit.context);
+        return QStringLiteral("%1: %2")
+            .arg(hit.location.isEmpty() ? QStringLiteral("Page %1").arg(hit.page + 1) : hit.location, hit.context);
     case PageRole:
         return hit.page;
     default:

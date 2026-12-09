@@ -194,6 +194,21 @@ fc_status fc_search_page(const fc_core* core, uint64_t id, uint32_t page, fc_str
     int32_t whole_word, fc_page_hits** out) FC_NOEXCEPT;
 void fc_page_hits_free(fc_page_hits* hits) FC_NOEXCEPT;
 
+typedef struct fc_text_hit {
+    uint32_t ordinal; /* which match of the document, from 0 */
+    fc_str context;
+} fc_text_hit;
+
+typedef struct fc_text_hits {
+    const fc_text_hit* hits;
+    size_t count;
+} fc_text_hits;
+
+/* Reflowable books: the matches in one document of the reading order (spine index). */
+fc_status fc_search_text(const fc_core* core, uint64_t id, uint32_t index, fc_str query, int32_t match_case,
+    int32_t whole_word, fc_text_hits** out) FC_NOEXCEPT;
+void fc_text_hits_free(fc_text_hits* hits) FC_NOEXCEPT;
+
 typedef struct fc_selection {
     fc_str text;
     const fc_rect* rects;

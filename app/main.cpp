@@ -8,6 +8,7 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDir>
+#include <QFileInfo>
 #include <QElapsedTimer>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -58,6 +59,13 @@ int main(int argc, char* argv[])
     }
     folio::MainViewModel viewModel(paths);
     folio::ui::MainWindow window(viewModel);
+    if (smoke) {
+        QObject::connect(&viewModel, &folio::MainViewModel::openFailed, &window,
+            [](const QString& path, const folio::BookViewModel::Problem& problem) {
+                std::printf("Could not open %s: %s\n",qPrintable(QFileInfo(path).fileName()), qPrintable(problem.message));
+                std::fflush(stdout);
+            });
+    }
     QObject::connect(&instance, &folio::ui::SingleInstance::filesReceived, &window, [&](const QStringList& received) {
         viewModel.open(received);
         window.present();
@@ -67,7 +75,8 @@ int main(int argc, char* argv[])
     viewModel.start();
     if (smoke) {
         // Without fixtures the test checks the window; with them it also opens a PDF and waits
-        // for pages to be drawn, saving a picture of the window to FOLIO_SMOKE_GRAB if set.
+        // for pages to be drawn, then an EPUB (FOLIO_SMOKE_EPUB, or the fixture) and waits for its
+        // first screen, saving pictures of the window to FOLIO_SMOKE_GRAB and FOLIO_SMOKE_GRAB_EPUB.
         const QString fixtures = qEnvironmentVariable("FOLIO_FIXTURES");
         QTimer::singleShot(0, &app, [&, fixtures] {
             if (!window.smokeTest()) {
@@ -82,7 +91,7 @@ int main(int argc, char* argv[])
             auto* poll = new QTimer(&window);
             auto* clock = new QElapsedTimer;
             clock->start();
-            QObject::connect(poll, &QTimer::timeout, &window, [&, poll, clock] {
+            QObject::connect(poll, &QTimer::timeout, &window, [&, poll, clock, fixtures] {
                 const bool drawn = window.drawnPages() >= 2;
                 if (!drawn && clock->elapsed() < 20'000) {
                     return;
@@ -94,8 +103,34 @@ int main(int argc, char* argv[])
                 if (const QString grab = qEnvironmentVariable("FOLIO_SMOKE_GRAB"); !grab.isEmpty()) {
                     window.grab().save(grab);
                 }
-                delete clock;
-                app.exit(drawn ? 0 : 1);
+                if (!drawn) {
+                    delete clock;
+                    app.exit(1);
+                    return;
+                }
+                QString epub = qEnvironmentVariable("FOLIO_SMOKE_EPUB");
+                if (epub.isEmpty()) {
+                    epub = QDir(fixtures).filePath(QStringLiteral("sample.epub"));
+                }
+                viewModel.open({epub});
+                clock->restart();
+                auto* wait = new QTimer(&window);
+                QObject::connect(wait, &QTimer::timeout, &window, [&, wait, clock, epub] {
+                    const bool shown = window.reflowableShown();
+                    if (!shown && clock->elapsed() < 20'000) {
+                        return;
+                    }
+                    wait->stop();
+                    std::printf("Opened %s and showed its first screen in %lld ms\n",
+                        qPrintable(QFileInfo(epub).fileName()), static_cast<long long>(clock->elapsed()));
+                    std::fflush(stdout);
+                    if (const QString grab = qEnvironmentVariable("FOLIO_SMOKE_GRAB_EPUB"); !grab.isEmpty()) {
+                        window.grab().save(grab);
+                    }
+                    delete clock;
+                    app.exit(shown ? 0 : 1);
+                });
+                wait->start(20);
             });
             poll->start(50);
         });

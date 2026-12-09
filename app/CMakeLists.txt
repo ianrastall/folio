@@ -8,6 +8,8 @@ titania_add_app(app
         book_pane.cpp book_pane.hpp
         message_strip.cpp message_strip.hpp
         page_view.cpp page_view.hpp
+        reader_pane.hpp
+        reflowable_view.cpp reflowable_view.hpp
         panes.cpp panes.hpp
         single_instance.cpp single_instance.hpp
 )

@@ -2,6 +2,25 @@
 
 Porting Jupiter Folio (`D:\jupiter\folio`, 0.20.1) to Titania. The plan, decisions and phases are in [docs/port-plan.md](docs/port-plan.md).
 
+## 8 December 2026 · 0.21.0 · phase 3, reflowable books
+
+- Reflowable books (EPUB, and the formats the core serves the same way: Kindle, Word, OpenDocument, RTF, CHM, FB2, plain text, HTML and Markdown; the MOBI, DOCX, ODT, RTF and EPUB 2 fixtures were laid out) are laid out by litehtml 0.10 (vcpkg, with gumbo; both static) and drawn with `QPainter`. No web view. `ChapterLayout` is the litehtml container: it reads stylesheets and pictures through the core, maps the generic and book font families to Windows fonts, lays each document out in columns no wider than 38 em, and paginates by text lines and pictures so no line is cut. Each screen is drawn to a picture on a worker.
+- Jupiter's reader model carries over: two columns when Two pages is on and the window is at least 2 × (24 em + gap) wide; a page is a screen; the place is saved as the section and a fraction of it, with progress by the bytes of the reading order. The status bar reads "Page 3 of 12 · Section 4 of 20" and "Text size 16".
+- Next and previous page run on across sections; Next and Previous chapter move by section (previous goes to the start of this section first). The wheel turns a page per notch (at most one every 250 ms), Ctrl+wheel and Zoom in and out step the text size (12–36), Actual size returns it to 16. Fit width, Fit page, Right to left and Go to page are for paged books only.
+- Settings > Reading has the text size, the font (the book's own, serif or sans serif) and two columns. They apply to every reflowable book and are kept in the settings Jupiter's were imported into. Changing the text size and changing it back returns to the same screen.
+- Links inside the book go to their section and id; http, https and mailto links open in the browser. Contents entries go to their section and id.
+- Search runs section by section through the core (`fc_search_text`, new in the bridge), shows each match with its section's name from the contents, starts at the first match at or after the reader's place, marks every match on the screen and the current one more strongly. Matches are found again in the laid-out text by ordinal with the core's normalisation, so the two always agree (tested on the EPUB fixture). The list stops at 5,000 matches.
+- Words are selected by dragging or double-clicking; Copy is in the Edit menu and the context menu.
+- The book's own font is used as given: The Pianist's stylesheet asks for Courier New, and gets it; the Serif setting overrides it.
+
+### Tests
+
+Both presets: 10 of 10 pass. `viewmodels.main` has 14 cases: `ChapterLayout` (geometry, path and markup repair, a long document's columns, anchors, search and drawing, pictures found and missing, the EPUB fixture against the core's search) and a reflowable book read through `BookViewModel` (screens across sections, a link to the non-linear notes, search by section, text size, place kept across a restart). `app.smoke` opens `long.pdf`, then `sample.epub` (or `FOLIO_SMOKE_EPUB`) and waits for its first screen. The hidden case `[.measure]` times the layout of every document of `FOLIO_MEASURE_EPUB` and can save the first screens to `FOLIO_MEASURE_OUT`.
+
+### Delivery
+
+The phase 2 build was uninstalled for `installer	est.ps1` (the library and settings stayed), which passed: Start shortcut, AppUserModelID, smoke test without the Qt SDK (now including the EPUB), CLI, uninstall. Phase 3's `FolioSetup.exe` 0.21.0 was then installed and Folio started from Start.
+
 ## 8 December 2026 · 0.21.0 · phase 2, paged books
 
 - The reader window: tabs of open books (closable, movable, Ctrl+W, Ctrl+Tab), Contents and Search panes docked with ADS, the start page with the recent books, File > Open recent, drag and drop, the status bar with place and zoom, F11 full screen. Settings has Reading > reopen last session's books.
@@ -47,3 +66,8 @@ Release, 16 logical processors, `folio-cli` on the generated 240-page `long.pdf`
 | `folio-cli search long.pdf page` (1140 matches, every page) | 573–634 ms |
 | `folio-cli render long.pdf 120 out.png --width 2000` (process start to PNG written) | 112–129 ms |
 | `Folio.exe --smoke-test`: open `long.pdf` in a tab and draw its first pages at fit width (1280 × 800 window, offscreen), five runs | 119–184 ms |
+| `Folio.exe --smoke-test` with `FOLIO_SMOKE_EPUB` = *Kings and Queens* (Iain Dale, 87 documents, 3.4 MB): open it in a tab and show its first screen, three runs | 39–40 ms |
+| `[.measure]` on *Kings and Queens*: lay out each of the 87 documents at 1400 × 900, two columns, text size 16 | 3.8 s in all; 18–85 ms for a chapter of 20–45 KB, 133 ms the largest |
+| `[.measure]` on *The Pianist* (23 documents): the same | 1.1 s in all; 24–51 ms for a chapter of 16–34 KB; 385 ms for the first document, which loads the font database |
+| Drawing one screen of text at 1.25 pixel ratio | 8–14 ms |
+| `folio-cli search` *Kings and Queens* `the` (16,200 matches, every section) | 115–132 ms |

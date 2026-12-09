@@ -33,6 +33,7 @@ class BookPane;
 class ContentsPane;
 class MessageStrip;
 class PageView;
+class ReaderPane;
 class SearchPane;
 
 class MainWindow final : public QMainWindow {
@@ -49,6 +50,8 @@ public:
     [[nodiscard]] bool smokeTest();
     // Pages drawn in the selected tab, for the smoke test.
     [[nodiscard]] int drawnPages() const;
+    // Whether the current book is a reflowable one with its first screen shown.
+    [[nodiscard]] bool reflowableShown() const;
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -77,6 +80,10 @@ private:
 
     [[nodiscard]] BookViewModel* book() const;
     [[nodiscard]] PageView* pages() const;
+    [[nodiscard]] QWidget* buildReflowableSettings(QWidget* parent);
+    // The view of the current book, paged or reflowable.
+    [[nodiscard]] ReaderPane* reader() const;
+    [[nodiscard]] QWidget* readerWidget() const;
 
     MainViewModel& viewModel_;
     ads::CDockManager* docks_ = nullptr;
@@ -117,7 +124,8 @@ private:
     QAction* nextTab_ = nullptr;
     QAction* previousTab_ = nullptr;
     QAction* fullScreen_ = nullptr;
-    std::vector<QAction*> bookActions_; // the Book menu: need an open paged book
+    std::vector<QAction*> bookActions_; // the Book menu: need an open book
+    QAction* goToPage_ = nullptr;
     bool wasMaximized_ = false;
 
     QPointer<titania::SettingsWindow> settings_;

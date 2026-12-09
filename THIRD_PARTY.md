@@ -9,6 +9,9 @@ Folio is MIT-licensed (see LICENSE). Setup installs every notice below in the `l
 | PDFium (pdfium-binaries chromium/8076) | Drawing, text and outlines of PDF books; `pdfium.dll`, loaded at run time | BSD-3-Clause, with the licenses of the libraries built into it (FreeType, libjpeg-turbo, OpenJPEG, Little CMS, zlib, libpng, Abseil, ICU, simdutf, fast_float, AGG, LLVM libc), installed together as `pdfium-licenses.txt`. Prebuilt by [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries), pinned by SHA-256 in `cmake/Pdfium.cmake` |
 | UnRAR | RAR comic archives, compiled into the core through the `unrar` crate | UnRAR licence, installed as `unrar-license.txt` (below) |
 | D&D Collection Tracker catalog (hematic) | Titles, editions and book types Browse recognises | MIT, installed as `dnd-catalog-LICENSE.txt`. [Source](https://github.com/hematic/dnd-collection-tracker/blob/e00e4b7/data/catalog.json) |
+| Qt Advanced Docking System 4.5.0 | The Contents and Search panes, through `titania::ui_docking`; `qtadvanceddocking-qt6.dll` | LGPL-2.1. [Source](https://github.com/githubuser0xFFFF/Qt-Advanced-Docking-System) |
+| litehtml 0.10 | Laying out the pages of reflowable books, through the vcpkg manifest; linked statically | BSD-3-Clause. [Source](https://github.com/litehtml/litehtml) |
+| gumbo 0.14.1 | The HTML parser litehtml uses, through the vcpkg manifest; linked statically | Apache-2.0. [Source](https://codeberg.org/gumbo-parser/gumbo-parser) |
 | Catch2 v3 | Tests, through the vcpkg manifest | BSL-1.0. [Source](https://github.com/catchorg/Catch2) |
 | vcpkg | Build-time dependency resolution | MIT. [Source](https://github.com/microsoft/vcpkg) |
 

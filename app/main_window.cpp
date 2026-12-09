@@ -2,10 +2,13 @@
 #include "book_pane.hpp"
 #include "message_strip.hpp"
 #include "page_view.hpp"
+#include "reflowable_view.hpp"
 #include "panes.hpp"
 
+#include <folio/chapter_layout.hpp>
 #include <folio/main_view_model.hpp>
 #include <folio/page_layout.hpp>
+#include <folio/reading_settings.hpp>
 
 #include <titania/application.hpp>
 #include <titania/docking.hpp>
@@ -18,6 +21,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QFormLayout>
 #include <QCloseEvent>
 #include <QDir>
 #include <QFileDialog>
@@ -97,6 +102,7 @@ folio::ui::MainWindow::MainWindow(MainViewModel& viewModel, QWidget* parent)
     statusBar()->addPermanentWidget(zoom_);
 
     buildMenus();
+    connect(viewModel_.readingSettings(), &ReadingSettings::changed, this, &MainWindow::updateActions);
 
     connect(&viewModel_, &MainViewModel::statusChanged, this, [this] { status_->setText(viewModel_.status()); });
     connect(&viewModel_, &MainViewModel::tabInserted, this, &MainWindow::insertTab);
@@ -251,10 +257,10 @@ void folio::ui::MainWindow::buildDocks()
     contents_ = new ContentsPane;
     contentsDock_ = dock(*docks_, "contents", QStringLiteral("Contents"), contents_);
     docks_->addDockWidget(ads::LeftDockWidgetArea, contentsDock_);
-    connect(contents_, &ContentsPane::entryActivated, this, [this](int target, const QString&) {
-        if (PageView* view = pages()) {
-            view->goToPage(target);
-            view->setFocus();
+    connect(contents_, &ContentsPane::entryActivated, this, [this](int target, const QString& anchor) {
+        if (ReaderPane* view = reader()) {
+            view->goToEntry(target, anchor);
+            readerWidget()->setFocus();
         }
     });
 
@@ -300,7 +306,7 @@ void folio::ui::MainWindow::buildMenus()
     copy_->setShortcut(QKeySequence::Copy);
     bookShortcut(copy_);
     connect(copy_, &QAction::triggered, this, [this] {
-        if (PageView* view = pages()) {
+        if (ReaderPane* view = reader()) {
             view->copySelection();
         }
     });
@@ -336,14 +342,14 @@ void folio::ui::MainWindow::buildMenus()
     zoomIn_ = view->addAction(QStringLiteral("Zoom in"));
     zoomIn_->setShortcuts({QKeySequence::ZoomIn, QKeySequence(Qt::CTRL | Qt::Key_Equal)});
     connect(zoomIn_, &QAction::triggered, this, [this] {
-        if (PageView* pageView = pages()) {
+        if (ReaderPane* pageView = reader()) {
             pageView->zoomIn();
         }
     });
     zoomOut_ = view->addAction(QStringLiteral("Zoom out"));
     zoomOut_->setShortcut(QKeySequence::ZoomOut);
     connect(zoomOut_, &QAction::triggered, this, [this] {
-        if (PageView* pageView = pages()) {
+        if (ReaderPane* pageView = reader()) {
             pageView->zoomOut();
         }
     });
@@ -351,7 +357,9 @@ void folio::ui::MainWindow::buildMenus()
     actualSize_->setCheckable(true);
     actualSize_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
     connect(actualSize_, &QAction::triggered, this, [this] {
-        if (BookViewModel* current = book()) {
+        if (BookViewModel* current = book(); current && current->reflowable()) {
+            viewModel_.readingSettings()->setTextSize(ReadingStyle::defaultTextSize);
+        } else if (current) {
             current->setZoom(PageLayout::actualSize);
         }
         updateActions();
@@ -378,7 +386,9 @@ void folio::ui::MainWindow::buildMenus()
     twoPages_ = view->addAction(QStringLiteral("Two pages"));
     twoPages_->setCheckable(true);
     connect(twoPages_, &QAction::triggered, this, [this](bool on) {
-        if (BookViewModel* current = book()) {
+        if (BookViewModel* current = book(); current && current->reflowable()) {
+            viewModel_.readingSettings()->setTwoPages(on);
+        } else if (current) {
             current->setTwoPages(on);
         }
     });
@@ -407,31 +417,30 @@ void folio::ui::MainWindow::buildMenus()
     addAction(fullScreen_);
 
     QMenu* bookMenu = menuBar()->addMenu(QStringLiteral("&Book"));
-    const auto bookAction = [&](const QString& text, const QKeySequence& key, void (PageView::*move)()) {
+    const auto bookAction = [&](const QString& text, const QKeySequence& key, void (ReaderPane::*move)()) {
         QAction* action = bookMenu->addAction(text);
         action->setShortcut(key);
         bookShortcut(action);
         connect(action, &QAction::triggered, this, [this, move] {
-            if (PageView* pageView = pages()) {
+            if (ReaderPane* pageView = reader()) {
                 (pageView->*move)();
             }
         });
         bookActions_.push_back(action);
         return action;
     };
-    bookAction(QStringLiteral("Next page"), QKeySequence(Qt::Key_Right), &PageView::nextPage);
-    bookAction(QStringLiteral("Previous page"), QKeySequence(Qt::Key_Left), &PageView::previousPage);
+    bookAction(QStringLiteral("Next page"), QKeySequence(Qt::Key_Right), &ReaderPane::nextPage);
+    bookAction(QStringLiteral("Previous page"), QKeySequence(Qt::Key_Left), &ReaderPane::previousPage);
     bookMenu->addSeparator();
-    bookAction(QStringLiteral("Next chapter"), QKeySequence(Qt::CTRL | Qt::Key_Right), &PageView::nextChapter);
-    bookAction(QStringLiteral("Previous chapter"), QKeySequence(Qt::CTRL | Qt::Key_Left), &PageView::previousChapter);
+    bookAction(QStringLiteral("Next chapter"), QKeySequence(Qt::CTRL | Qt::Key_Right), &ReaderPane::nextChapter);
+    bookAction(QStringLiteral("Previous chapter"), QKeySequence(Qt::CTRL | Qt::Key_Left), &ReaderPane::previousChapter);
     bookMenu->addSeparator();
-    bookAction(QStringLiteral("Beginning of book"), QKeySequence(Qt::Key_Home), &PageView::goToStart);
-    bookAction(QStringLiteral("End of book"), QKeySequence(Qt::Key_End), &PageView::goToEnd);
+    bookAction(QStringLiteral("Beginning of book"), QKeySequence(Qt::Key_Home), &ReaderPane::goToStart);
+    bookAction(QStringLiteral("End of book"), QKeySequence(Qt::Key_End), &ReaderPane::goToEnd);
     bookMenu->addSeparator();
-    QAction* goTo = bookMenu->addAction(QStringLiteral("Go to page…"));
-    goTo->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_G));
-    connect(goTo, &QAction::triggered, this, &MainWindow::goToPage);
-    bookActions_.push_back(goTo);
+    goToPage_ = bookMenu->addAction(QStringLiteral("Go to page…"));
+    goToPage_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_G));
+    connect(goToPage_, &QAction::triggered, this, &MainWindow::goToPage);
 
     QMenu* help = menuBar()->addMenu(QStringLiteral("&Help"));
     QAction* about = help->addAction(QStringLiteral("&About %1").arg(titania::identity().name));
@@ -572,7 +581,7 @@ void folio::ui::MainWindow::currentChanged(int index)
     stack_->setCurrentWidget(pane ? static_cast<QWidget*>(pane) : startPage_);
     contents_->setBook(book());
     search_->setBook(book());
-    if (PageView* view = pages(); view && isActiveWindow()) {
+    if (QWidget* view = readerWidget(); view && isActiveWindow()) {
         view->setFocus();
     }
     updateTitle();
@@ -597,28 +606,36 @@ void folio::ui::MainWindow::updateActions()
 {
     BookViewModel* current = book();
     const bool any = viewModel_.count() > 0;
-    const bool paged = current && current->state() == BookViewModel::State::Open && current->isPaged();
+    const bool open = current && current->state() == BookViewModel::State::Open;
+    const bool reflowable = open && current->reflowable();
+    const bool paged = open && current->isPaged();
     closeBook_->setEnabled(any);
     closeOthers_->setEnabled(viewModel_.count() > 1);
     closeAll_->setEnabled(any);
     nextTab_->setEnabled(viewModel_.count() > 1);
     previousTab_->setEnabled(viewModel_.count() > 1);
-    copy_->setEnabled(paged && current->hasSelection());
-    find_->setEnabled(paged);
-    const bool hits = paged && !current->searchResults()->hits().empty();
+    copy_->setEnabled(reflowable || (paged && current->hasSelection()));
+    find_->setEnabled(paged || reflowable);
+    const bool hits = open && !current->searchResults()->hits().empty();
     findNext_->setEnabled(hits);
     findPrevious_->setEnabled(hits);
-    for (QAction* action : {zoomIn_, zoomOut_, actualSize_, fitWidth_, fitPage_, twoPages_, rightToLeft_}) {
+    for (QAction* action : {fitWidth_, fitPage_, rightToLeft_}) {
         action->setEnabled(paged);
+    }
+    for (QAction* action : {zoomIn_, zoomOut_, actualSize_, twoPages_}) {
+        action->setEnabled(paged || reflowable);
     }
     for (QAction* action : bookActions_) {
-        action->setEnabled(paged);
+        action->setEnabled(paged || reflowable);
     }
+    goToPage_->setEnabled(paged);
+    const ReadingSettings& reading = *viewModel_.readingSettings();
     const double zoom = paged ? current->zoom() : -100;
-    actualSize_->setChecked(zoom == PageLayout::actualSize);
+    actualSize_->setChecked(paged ? zoom == PageLayout::actualSize
+                                  : reflowable && reading.textSize() == ReadingStyle::defaultTextSize);
     fitWidth_->setChecked(zoom == PageLayout::fitWidth);
     fitPage_->setChecked(zoom == PageLayout::fitPage);
-    twoPages_->setChecked(paged && current->twoPages());
+    twoPages_->setChecked(paged ? current->twoPages() : reflowable && reading.twoPages());
     rightToLeft_->setChecked(paged && current->rightToLeft());
     updatePlace();
 }
@@ -626,16 +643,39 @@ void folio::ui::MainWindow::updateActions()
 void folio::ui::MainWindow::updatePlace()
 {
     const BookViewModel* current = book();
-    const bool paged = current && current->state() == BookViewModel::State::Open && current->isPaged();
-    location_->setText(paged ? current->location() : QString());
-    zoom_->setText(paged ? zoomText(current->zoom(), current->effectiveScale()) : QString());
-    location_->setVisible(paged);
-    zoom_->setVisible(paged);
+    const bool open = current && current->state() == BookViewModel::State::Open;
+    const bool paged = open && current->isPaged();
+    const bool reflowable = open && current->reflowable();
+    location_->setText(open ? current->location() : QString());
+    if (paged) {
+        zoom_->setText(zoomText(current->zoom(), current->effectiveScale()));
+    } else if (reflowable) {
+        zoom_->setText(QStringLiteral("Text size %1").arg(viewModel_.readingSettings()->textSize()));
+    } else {
+        zoom_->clear();
+    }
+    location_->setVisible(!location_->text().isEmpty());
+    zoom_->setVisible(paged || reflowable);
 }
 
 folio::BookViewModel* folio::ui::MainWindow::book() const
 {
     return viewModel_.currentBook();
+}
+
+folio::ui::ReaderPane* folio::ui::MainWindow::reader() const
+{
+    const int index = viewModel_.currentIndex();
+    return index >= 0 && index < static_cast<int>(panes_.size()) ? panes_[static_cast<std::size_t>(index)]->reader()
+                                                                 : nullptr;
+}
+
+QWidget* folio::ui::MainWindow::readerWidget() const
+{
+    const int index = viewModel_.currentIndex();
+    return index >= 0 && index < static_cast<int>(panes_.size())
+        ? panes_[static_cast<std::size_t>(index)]->readerWidget()
+        : nullptr;
 }
 
 folio::ui::PageView* folio::ui::MainWindow::pages() const
@@ -652,9 +692,46 @@ void folio::ui::MainWindow::showSettings()
         auto* reopen = new QCheckBox(QStringLiteral("Reopen the books that were open when Folio closed"), settings_);
         reopen->setChecked(viewModel_.reopenBooks());
         connect(reopen, &QCheckBox::toggled, &viewModel_, &MainViewModel::setReopenBooks);
-        settings_->addSection(QStringLiteral("Reading"))->addWidget(reopen);
+        QVBoxLayout* reading = settings_->addSection(QStringLiteral("Reading"));
+        reading->addWidget(reopen);
+        reading->addWidget(buildReflowableSettings(settings_));
     }
     settings_->present();
+}
+
+QWidget* folio::ui::MainWindow::buildReflowableSettings(QWidget* parent)
+{
+    ReadingSettings& reading = *viewModel_.readingSettings();
+    auto* box = new QWidget(parent);
+    auto* form = new QFormLayout(box);
+    form->setContentsMargins(0, 0, 0, 0);
+
+    auto* size = new QComboBox(box);
+    for (const int value : ReadingStyle::textSizes()) {
+        size->addItem(QString::number(value), value);
+    }
+    auto* font = new QComboBox(box);
+    font->addItem(QStringLiteral("The book's own"), QStringLiteral("book"));
+    font->addItem(QStringLiteral("Serif"), QStringLiteral("serif"));
+    font->addItem(QStringLiteral("Sans serif"), QStringLiteral("sans"));
+    auto* two = new QCheckBox(QStringLiteral("Show two columns when the window is wide enough"), box);
+    form->addRow(QStringLiteral("Text size for EPUB and similar books:"), size);
+    form->addRow(QStringLiteral("Font:"), font);
+    form->addRow(two);
+
+    const auto show = [&reading, size, font, two] {
+        size->setCurrentIndex(size->findData(reading.textSize()));
+        font->setCurrentIndex(font->findData(reading.font()));
+        two->setChecked(reading.twoPages());
+    };
+    show();
+    connect(&reading, &ReadingSettings::changed, box, show);
+    connect(size, &QComboBox::activated, box,
+        [&reading, size](int index) { reading.setTextSize(size->itemData(index).toInt()); });
+    connect(font, &QComboBox::activated, box,
+        [&reading, font](int index) { reading.setFont(font->itemData(index).toString()); });
+    connect(two, &QCheckBox::toggled, &reading, &ReadingSettings::setTwoPages);
+    return box;
 }
 
 void folio::ui::MainWindow::present()
@@ -712,6 +789,16 @@ int folio::ui::MainWindow::drawnPages() const
 {
     const PageView* view = pages();
     return view ? view->drawnPages() : 0;
+}
+
+bool folio::ui::MainWindow::reflowableShown() const
+{
+    const int index = viewModel_.currentIndex();
+    if (index < 0 || index >= static_cast<int>(panes_.size())) {
+        return false;
+    }
+    const auto* view = qobject_cast<const ReflowableView*>(panes_[static_cast<std::size_t>(index)]->readerWidget());
+    return view && view->isShown();
 }
 
 bool folio::ui::MainWindow::smokeTest()

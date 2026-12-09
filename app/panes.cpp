@@ -88,7 +88,7 @@ void folio::ui::ContentsPane::refresh()
 
 void folio::ui::ContentsPane::followPlace()
 {
-    if (!book_ || !book_->isPaged()) {
+    if (!book_ || book_->state() != BookViewModel::State::Open) {
         return;
     }
     const QModelIndex entry = book_->contents()->entryFor(book_->currentPage());
@@ -198,15 +198,13 @@ void folio::ui::SearchPane::search()
 
 void folio::ui::SearchPane::refresh()
 {
-    const bool usable = book_ && book_->state() == BookViewModel::State::Open && book_->isPaged();
+    const bool usable = book_ && book_->state() == BookViewModel::State::Open;
     query_->setEnabled(usable);
     matchCase_->setEnabled(usable);
     wholeWord_->setEnabled(usable);
     stop_->setVisible(book_ && book_->isSearching());
     if (!book_) {
         status_->setText(QStringLiteral("No book open."));
-    } else if (book_->state() == BookViewModel::State::Open && !book_->isPaged()) {
-        status_->setText(QStringLiteral("Search in this kind of book comes in a later version."));
     } else {
         status_->setText(book_->searchStatus());
     }

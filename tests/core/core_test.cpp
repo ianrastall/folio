@@ -63,6 +63,7 @@ static_assert(offsetof(fc_book_info, pages) == 112 && offsetof(fc_book_info, pos
 static_assert(offsetof(fc_book_info, ocr_available) == 203 && sizeof(fc_book_info) == 208);
 static_assert(offsetof(fc_recent_book, progress) == 80 && sizeof(fc_recent_book) == 104);
 static_assert(sizeof(fc_page_hit) == 32 && sizeof(fc_selection) == 32);
+static_assert(sizeof(fc_text_hit) == 24 && sizeof(fc_text_hits) == 16);
 
 TEST_CASE("the core reports the project version")
 {
@@ -100,6 +101,19 @@ TEST_CASE("an EPUB opens, serves its files and keeps its place")
     REQUIRE(chapter);
     CHECK(chapter->mediaType.find("html") != std::string::npos);
     CHECK_FALSE(chapter->data.empty());
+
+    std::size_t found = 0;
+    for (std::uint32_t index = 0; index < book->spine.size(); ++index) {
+        const auto hits = core->searchText(book->id, index, "chapter one");
+        REQUIRE(hits);
+        for (std::size_t i = 0; i < hits->size(); ++i) {
+            CHECK((*hits)[i].ordinal == i);
+            CHECK_FALSE((*hits)[i].context.empty());
+        }
+        found += hits->size();
+    }
+    CHECK(found >= 1);
+    CHECK_FALSE(core->searchText(book->id, 999, "chapter"));
 
     REQUIRE(core->savePosition(book->id, {1, 0.25, 0.5, 0}));
     REQUIRE(core->closeBook(book->id));

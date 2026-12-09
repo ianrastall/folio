@@ -1,5 +1,6 @@
 #include "book_pane.hpp"
 #include "page_view.hpp"
+#include "reflowable_view.hpp"
 
 #include <folio/book_view_model.hpp>
 
@@ -26,10 +27,17 @@ void folio::ui::BookPane::refresh()
         setCurrentWidget(note_);
         break;
     case BookViewModel::State::Open:
+        if (book_.reflowable()) {
+            if (!reflowable_) {
+                reflowable_ = new ReflowableView(book_, this);
+                connect(reflowable_, &ReflowableView::problem, this, &BookPane::renderProblem);
+                addWidget(reflowable_);
+            }
+            setCurrentWidget(reflowable_);
+            break;
+        }
         if (!book_.isPaged()) {
-            note_->setText(QStringLiteral("Folio cannot show %1 books yet. Reflowable books (EPUB and similar) "
-                                          "arrive in the next version.")
-                    .arg(book_.formatName()));
+            note_->setText(QStringLiteral("Folio cannot show this book."));
             setCurrentWidget(note_);
             break;
         }
@@ -46,4 +54,20 @@ void folio::ui::BookPane::refresh()
         setCurrentWidget(note_);
         break;
     }
+}
+
+folio::ui::ReaderPane* folio::ui::BookPane::reader() const noexcept
+{
+    if (pages_) {
+        return pages_;
+    }
+    return reflowable_;
+}
+
+QWidget* folio::ui::BookPane::readerWidget() const noexcept
+{
+    if (pages_) {
+        return pages_;
+    }
+    return reflowable_;
 }

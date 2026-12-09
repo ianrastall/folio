@@ -661,6 +661,49 @@ pub unsafe extern "C" fn fc_page_hits_free(hits: *mut FcPageHits) {
     unsafe { release(hits) }
 }
 
+#[repr(C)]
+pub struct FcTextHit {
+    pub ordinal: u32,
+    pub context: FcStr,
+}
+
+#[repr(C)]
+pub struct FcTextHits {
+    pub hits: *const FcTextHit,
+    pub count: usize,
+}
+
+/// Reflowable books: the matches for `query` in one document of the reading
+/// order, numbered from 0 in the order the reader finds them again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fc_search_text(
+    core: *const FcCore,
+    id: u64,
+    index: u32,
+    query: FcStr,
+    match_case: i32,
+    whole_word: i32,
+    out: *mut *mut FcTextHits,
+) -> FcStatus {
+    call(|| {
+        require_out(out)?;
+        let core = unsafe { core_ref(core)? };
+        let options = SearchOptions { match_case: match_case != 0, whole_word: whole_word != 0 };
+        let found = core.search_text(id, index, unsafe { query.read()? }, options)?;
+        let mut arena = Arena::default();
+        let hits: Vec<FcTextHit> =
+            found.into_iter().map(|hit| FcTextHit { ordinal: hit.ordinal, context: arena.str(hit.context) }).collect();
+        let (hits, count) = arena.array(hits);
+        publish(FcTextHits { hits, count }, arena, out);
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fc_text_hits_free(hits: *mut FcTextHits) {
+    unsafe { release(hits) }
+}
+
 /// Paged books: the text between two points on a page (fractions of its
 /// displayed size), widened to whole words when `by_word` is non-zero.
 #[unsafe(no_mangle)]

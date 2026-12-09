@@ -1,5 +1,7 @@
 #pragma once
 
+#include "reader_pane.hpp"
+
 #include <folio/page_layout.hpp>
 
 #include <QAbstractScrollArea>
@@ -19,7 +21,7 @@ namespace folio::ui {
 // The pages of a paged book (PDF, DjVu, XPS, comics, pictures) in one scrolling column, drawn by
 // the core on a worker as they come into view. Fit width, fit page and set zooms scroll freely;
 // Actual size shows one row per screen and moves a row at a time.
-class PageView final : public QAbstractScrollArea {
+class PageView final : public QAbstractScrollArea, public ReaderPane {
     Q_OBJECT
 
 public:
@@ -29,18 +31,19 @@ public:
     // Pages drawn and held in memory.
     [[nodiscard]] int drawnPages() const noexcept { return static_cast<int>(images_.size()); }
 
-    void nextPage();
-    void previousPage();
-    void nextChapter();
-    void previousChapter();
-    void goToStart();
-    void goToEnd();
+    void nextPage() override;
+    void previousPage() override;
+    void nextChapter() override;
+    void previousChapter() override;
+    void goToStart() override;
+    void goToEnd() override;
     void goToPage(int page);
-    void zoomIn();
-    void zoomOut();
+    void zoomIn() override;
+    void zoomOut() override;
     // Scrolls the current search match into view.
     void showCurrentHit();
-    void copySelection();
+    void copySelection() override;
+    void goToEntry(int target, const QString&) override { goToPage(target); }
 
 signals:
     // A page could not be drawn; said once per book.

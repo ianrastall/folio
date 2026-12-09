@@ -184,6 +184,11 @@ struct PageHit {
     std::string context;
 };
 
+struct TextHit {
+    std::uint32_t ordinal = 0;
+    std::string context;
+};
+
 struct Selection {
     std::string text;
     std::vector<Rect> rects;
@@ -353,6 +358,23 @@ public:
         std::vector<PageHit> result;
         for (const auto& hit : detail::items(hits->hits, hits->count)) {
             result.push_back({detail::rects(hit.rects, hit.rect_count), detail::out(hit.context)});
+        }
+        return result;
+    }
+
+    Result<std::vector<TextHit>> searchText(
+        std::uint64_t id, std::uint32_t index, std::string_view query, SearchOptions options = {}) const
+    {
+        fc_text_hits* raw = nullptr;
+        if (auto status = fc_search_text(handle(), id, index, detail::in(query), options.matchCase ? 1 : 0,
+                options.wholeWord ? 1 : 0, &raw);
+            status != FC_OK) {
+            return std::unexpected(detail::lastError(status));
+        }
+        const detail::Owned<fc_text_hits, fc_text_hits_free> hits(raw);
+        std::vector<TextHit> result;
+        for (const auto& hit : detail::items(hits->hits, hits->count)) {
+            result.push_back({hit.ordinal, detail::out(hit.context)});
         }
         return result;
     }

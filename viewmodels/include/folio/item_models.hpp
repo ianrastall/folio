@@ -48,9 +48,11 @@ public:
     enum Role { LocationRole = Qt::UserRole + 1, ContextRole, PageRole };
 
     struct Hit {
-        int page = 0;
+        int page = 0; // page, or the section of a reflowable book
         std::vector<core::Rect> rects;
         QString context;
+        int ordinal = -1;   // reflowable books: which match of the section
+        QString location;   // reflowable books: the section's name
     };
 
     explicit SearchResultsModel(QObject* parent = nullptr);

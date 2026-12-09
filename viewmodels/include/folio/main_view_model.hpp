@@ -3,6 +3,7 @@
 #include <folio/book_view_model.hpp>
 #include <folio/core_host.hpp>
 #include <folio/item_models.hpp>
+#include <folio/reading_settings.hpp>
 
 #include <QObject>
 #include <QString>
@@ -57,6 +58,7 @@ public:
     [[nodiscard]] BookViewModel* currentBook() const { return book(current_); }
 
     [[nodiscard]] RecentBooksModel* recentBooks() noexcept { return &recent_; }
+    [[nodiscard]] ReadingSettings* readingSettings() noexcept { return &reading_; }
     [[nodiscard]] const QString& recentProblem() const noexcept { return recentProblem_; }
     void clearRecent();
 
@@ -94,6 +96,7 @@ private:
     QStringList pending_; // asked for before the core was ready
     QString pendingActive_;
     RecentBooksModel recent_;
+    ReadingSettings reading_;
     QString recentProblem_;
     QString status_;
     QStringList skipped_;

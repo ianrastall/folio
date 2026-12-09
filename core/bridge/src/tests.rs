@@ -165,4 +165,5 @@ fn struct_layouts_match_core_h() {
     assert_eq!((offset_of!(FcBookInfo, ocr_available), size_of::<FcBookInfo>()), (203, 208));
     assert_eq!((offset_of!(FcRecentBook, progress), size_of::<FcRecentBook>()), (80, 104));
     assert_eq!((size_of::<FcPageHit>(), size_of::<FcSelection>()), (32, 32));
+    assert_eq!((size_of::<FcTextHit>(), size_of::<FcTextHits>()), (24, 16));
 }

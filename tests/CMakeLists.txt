@@ -37,7 +37,7 @@ add_test(NAME cli.version COMMAND "${FOLIO_RUST_CLI}" --version)
 set_tests_properties(cli.version PROPERTIES PASS_REGULAR_EXPRESSION "^folio-cli ${PROJECT_VERSION}")
 
 if(TITANIA_BUILD_GUI)
-    add_executable(viewmodel_tests viewmodels/main_view_model_test.cpp)
+    add_executable(viewmodel_tests viewmodels/main_view_model_test.cpp viewmodels/chapter_layout_test.cpp)
     target_link_libraries(viewmodel_tests PRIVATE viewmodels core Catch2::Catch2)
     titania_set_warnings(viewmodel_tests)
     add_test(NAME viewmodels.main COMMAND viewmodel_tests)
@@ -45,9 +45,12 @@ if(TITANIA_BUILD_GUI)
         FIXTURES_REQUIRED books
         ENVIRONMENT "FOLIO_FIXTURES=${FOLIO_FIXTURES};FOLIO_TEST_PDFIUM=${FOLIO_TEST_PDFIUM}")
     titania_qt_test_environment(viewmodels.main)
+    # The offscreen platform finds the Windows fonts here, so text is measured and drawn as in the app.
+    set_property(TEST viewmodels.main APPEND PROPERTY ENVIRONMENT "QT_QPA_FONTDIR=$ENV{SystemRoot}/Fonts")
 
     titania_add_smoke_test(app)
-    set_property(TEST app.smoke APPEND PROPERTY ENVIRONMENT "FOLIO_FIXTURES=${FOLIO_FIXTURES}")
+    set_property(TEST app.smoke APPEND PROPERTY ENVIRONMENT "FOLIO_FIXTURES=${FOLIO_FIXTURES}"
+        "QT_QPA_FONTDIR=$ENV{SystemRoot}/Fonts")
     set_property(TEST app.smoke APPEND PROPERTY FIXTURES_REQUIRED books)
     titania_add_style_check("${PROJECT_SOURCE_DIR}/app" "${PROJECT_SOURCE_DIR}/viewmodels")
 endif()

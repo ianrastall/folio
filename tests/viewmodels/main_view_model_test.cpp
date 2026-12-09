@@ -2,18 +2,21 @@
 #include <folio/jupiter_import.hpp>
 #include <folio/main_view_model.hpp>
 #include <folio/page_layout.hpp>
+#include <folio/reflowable_reader.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_session.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QSettings>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <cstdlib>
 #include <functional>
 
@@ -220,9 +223,14 @@ TEST_CASE("main view model opens books in tabs and reopens them next time")
         book->startSearch(QStringLiteral("page"), false, false);
         REQUIRE(waitFor([&] { return !book->isSearching(); }));
         CHECK_FALSE(book->searchResults()->hits().empty());
-        CHECK(book->currentHit() == 0);
+        // The first match at or after the reader's place comes first.
+        const auto& hits = book->searchResults()->hits();
+        const auto first = std::ranges::find_if(hits, [](const auto& hit) { return hit.page >= 2; });
+        REQUIRE(first != hits.end());
+        CHECK(book->currentHit() == static_cast<int>(first - hits.begin()));
+        book->setCurrentHit(0);
         book->stepHit(-1);
-        CHECK(book->currentHit() == static_cast<int>(book->searchResults()->hits().size()) - 1);
+        CHECK(book->currentHit() == static_cast<int>(hits.size()) - 1);
 
         viewModel.shutdown();
     }
@@ -242,9 +250,108 @@ TEST_CASE("main view model opens books in tabs and reopens them next time")
     }
 }
 
+TEST_CASE("a reflowable book reads by screens, searches by section and keeps its place")
+{
+    const QString fixtures = environment("FOLIO_FIXTURES");
+    if (fixtures.isEmpty()) {
+        SKIP("FOLIO_FIXTURES is not set");
+    }
+    const QTemporaryDir dir;
+    const QString epub = QDir(fixtures).filePath(QStringLiteral("sample.epub"));
+    int section = 0;
+    double fraction = 0;
+    {
+        folio::MainViewModel viewModel(paths(dir));
+        viewModel.start();
+        viewModel.open({epub});
+        REQUIRE(waitFor([&] { return viewModel.count() == 1; }));
+        folio::BookViewModel* book = viewModel.book(0);
+        REQUIRE(waitFor([&] { return book->state() == folio::BookViewModel::State::Open; }));
+        folio::ReflowableReader* reader = book->reflowable();
+        REQUIRE(reader != nullptr);
+        CHECK(reader->sectionCount() >= 3);
+        CHECK(book->sectionLabel(1).size() > 0);
+
+        reader->setView({700, 300}, 1.0);
+        REQUIRE(waitFor([&] { return reader->isShown(); }));
+        CHECK(reader->index() == 0);
+        CHECK(reader->image().size() == QSize(700, 300));
+        CHECK(book->location().startsWith(QStringLiteral("Page 1 of ")));
+
+        // Pages run on into the next section.
+        CHECK(reader->screenCount() > 1);
+        const int count = reader->screenCount();
+        for (int i = 1; i < count; ++i) {
+            const int before = reader->screen();
+            reader->nextScreen();
+            REQUIRE(waitFor([&] { return reader->screen() == before + 1; }));
+        }
+        reader->nextScreen();
+        REQUIRE(waitFor([&] { return reader->index() == 1; }));
+        CHECK(reader->screen() == 0);
+        reader->previousScreen();
+        REQUIRE(waitFor([&] { return reader->index() == 0; }));
+        CHECK(reader->screen() == count - 1);
+        CHECK(book->currentPage() == 0);
+        CHECK(book->progress() > 0);
+
+        // A link inside the book goes to its target.
+        const auto& links = reader->links();
+        const auto note = std::ranges::find_if(links, [](const folio::Link& link) { return link.fragment == "n1"; });
+        REQUIRE(note != links.end());
+        CHECK(note->target == "OEBPS/text/notes.xhtml");
+        reader->followLink(static_cast<int>(note - links.begin()));
+        // The non-linear notes come after the linear chapters.
+        REQUIRE(waitFor([&] { return reader->index() == 2; }));
+
+        book->startSearch(QStringLiteral("chapter"), false, false);
+        REQUIRE(waitFor([&] { return !book->isSearching(); }));
+        const auto& hits = book->searchResults()->hits();
+        REQUIRE_FALSE(hits.empty());
+        CHECK(hits.front().ordinal == 0);
+        CHECK_FALSE(hits.front().location.isEmpty());
+        const auto& hit = hits.back();
+        reader->setCurrentMatch(hit.page, hit.ordinal);
+        REQUIRE(waitFor([&] { return reader->index() == hit.page; }));
+        CHECK(reader->currentMatchOrdinal() == hit.ordinal);
+        CHECK(std::ranges::any_of(
+            reader->matches(), [&](const folio::ScreenMatch& match) { return match.ordinal == hit.ordinal; }));
+
+        reader->goTo(0, folio::ReflowableReader::Target::atScreen(1));
+        REQUIRE(waitFor([&] { return reader->index() == 0 && reader->screen() == 1; }));
+        section = reader->index();
+        fraction = reader->fraction();
+
+        // A larger text size lays the section out again on more screens, near the same place.
+        viewModel.readingSettings()->setTextSize(24);
+        REQUIRE(waitFor([&] { return reader->screenCount() > count; }));
+        CHECK(reader->index() == 0);
+        viewModel.readingSettings()->setTextSize(16);
+        REQUIRE(waitFor([&] { return reader->screenCount() == count; }));
+        viewModel.shutdown();
+    }
+    {
+        folio::MainViewModel viewModel(paths(dir));
+        viewModel.start();
+        REQUIRE(waitFor([&] { return viewModel.isReady() && viewModel.count() == 1; }));
+        folio::BookViewModel* book = viewModel.book(0);
+        REQUIRE(waitFor([&] { return book->state() == folio::BookViewModel::State::Open; }));
+        REQUIRE(book->initialPosition().has_value());
+        CHECK(static_cast<int>(book->initialPosition()->index) == section);
+        CHECK(book->initialPosition()->fraction == Catch::Approx(fraction));
+        folio::ReflowableReader* reader = book->reflowable();
+        reader->setView({700, 300}, 1.0);
+        REQUIRE(waitFor([&] { return reader->isShown(); }));
+        CHECK(reader->index() == section);
+        CHECK(reader->screen() == 1);
+        viewModel.shutdown();
+    }
+}
+
 int main(int argc, char* argv[])
 {
-    QCoreApplication app(argc, argv);
+    // Laying out reflowable text needs fonts, so a GUI application (offscreen in the tests).
+    QGuiApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("Titania"));
     QCoreApplication::setApplicationName(QStringLiteral("Folio"));
     // The tests' settings stay out of the reader's.
