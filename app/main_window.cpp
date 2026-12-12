@@ -1087,8 +1087,8 @@ void folio::ui::MainWindow::showSettings()
         QVBoxLayout* watched = settings_->addSection(QStringLiteral("Watched folders"));
         watched->addWidget(buildWatchedFolders(settings_));
         QVBoxLayout* apps = settings_->addSection(QStringLiteral("Default apps"));
-        auto* about = new QLabel(QStringLiteral("Folio is listed under Open with for every format it reads. Windows "
-                                                "Settings can make it the default for any of them."),
+        auto* about = new QLabel(QStringLiteral("Choose the file types you want to open in Folio by default in "
+                                                "Windows Settings."),
             settings_);
         about->setWordWrap(true);
         apps->addWidget(about);

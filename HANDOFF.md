@@ -2,6 +2,13 @@
 
 Porting Jupiter Folio (`D:\jupiter\folio`, 0.20.1) to Titania. The plan, decisions and phases are in [docs/port-plan.md](docs/port-plan.md).
 
+## 12 December 2026 · 0.21.2
+
+- The app and installer use an open-book icon with a copper bookmark, with eight Windows icon sizes from 16 to 256 pixels.
+- Setup uses titania-ui 0.7.1 to remove the stale AppUserModelID from the file handler ProgID so Folio appears in Windows Default apps and Open with. The Start shortcut retains the app identity. The install test requires the full list of 44 file types.
+- Debug and Release passed all 10 CTest checks. The Release smoke test drew the first pages of the generated `long.pdf` in 1.18 s and showed the first screen of `sample.epub` in 0.22 s on this machine.
+- A temporary install removed a seeded stale value, registered all 44 extensions and cleaned up on uninstall. The 0.21.2 installer upgraded 0.21.1 in place, kept both library files byte-identical and preserved existing Windows default choices. Folio launched from Start. After reopening Windows Settings, Folio's Settings button went straight to its Default apps page, where the .azw picker offered Folio with its new icon.
+
 ## 9 December 2026 · 0.21.1
 
 - The Contents and Search panes have no close button: View > Contents (Ctrl+B) and View > Search show and hide them, like any sidebar. Their ADS dock widgets are not closable, and the dock manager hides disabled title-bar buttons. Book tabs keep theirs. The smoke test checks both panes and that View hides and shows Contents.

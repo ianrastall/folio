@@ -5,7 +5,10 @@ param([string] $Preset = 'windows-msvc-release')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'app.ps1')
 $root = Split-Path -Parent $PSScriptRoot
+$build = Join-Path $root "build\$Preset"
+$types = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'extensions.txt') |
+    Where-Object { $_ -match '^\w' } | ForEach-Object { ".$_" }
 
-& (Join-Path (Get-TitaniaUiRoot (Join-Path $root "build\$Preset")) 'tools\Test-TitaniaInstall.ps1') @App `
+& (Join-Path (Get-TitaniaUiRoot $build) 'tools\Test-TitaniaInstall.ps1') @App `
     -Setup (Join-Path $root 'build\installer\FolioSetup.exe') `
-    -CliExe 'folio-cli.exe'
+    -CliExe 'folio-cli.exe' -ExpectedFileTypes $types
